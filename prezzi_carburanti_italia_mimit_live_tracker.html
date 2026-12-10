@@ -1,0 +1,1694 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Carburanti Live Italia • Open Data MIMIT</title>
+
+  <!-- Google Fonts: Inter & JetBrains Mono per prezzi tabellari ad altissima leggibilità -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@700;800&display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+              900: '#1e3a8a',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Leaflet CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <!-- Leaflet MarkerCluster CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+  <style>
+    /* Ottimizzazione viewport e prevenzione scroll accidentali su mobile */
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #map {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background-color: #e5e7eb;
+    }
+
+    /* Nasconde scrollbar mantenendo lo scorrimento fluido */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* PIN CUSTOM AD ALTA LEGGIBILITÀ DA SMARTPHONE */
+    .fuel-pin-wrapper {
+      background: transparent !important;
+      border: none !important;
+    }
+
+    .fuel-pin {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #ffffff;
+      border-radius: 9999px;
+      padding: 4px 10px 4px 5px;
+      box-shadow: 0 6px 16px -2px rgba(15, 23, 42, 0.35), 0 2px 6px -1px rgba(15, 23, 42, 0.2);
+      border: 2.5px solid #10b981;
+      transform: translate(-50%, -100%);
+      transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.16s ease;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .fuel-pin:hover,
+    .fuel-pin.is-selected {
+      transform: translate(-50%, -106%) scale(1.1);
+      z-index: 9999 !important;
+      box-shadow: 0 12px 24px -4px rgba(15, 23, 42, 0.48);
+    }
+
+    .fuel-pin.is-selected {
+      background: #0f172a;
+      color: #ffffff;
+      border-color: #38bdf8 !important;
+    }
+
+    /* Freccia inferiore del pin verso la coordinata esatta */
+    .fuel-pin::after {
+      content: '';
+      position: absolute;
+      bottom: -8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 0;
+      height: 0;
+      border-left: 7px solid transparent;
+      border-right: 7px solid transparent;
+      border-top: 8px solid var(--pin-border-color, #10b981);
+    }
+
+    .fuel-pin.is-selected::after {
+      border-top-color: #38bdf8;
+    }
+
+    /* Varianti semantiche di convenienza prezzo */
+    .fuel-pin.tier-cheap {
+      --pin-border-color: #059669;
+      border-color: #059669;
+    }
+    .fuel-pin.tier-cheap .pin-price-badge {
+      background-color: #ecfdf5;
+      color: #065f46;
+    }
+    .fuel-pin.is-selected .pin-price-badge {
+      background-color: transparent;
+      color: #ffffff;
+    }
+
+    .fuel-pin.tier-mid {
+      --pin-border-color: #d97706;
+      border-color: #d97706;
+    }
+    .fuel-pin.tier-mid .pin-price-badge {
+      background-color: #fffbeb;
+      color: #92400e;
+    }
+
+    .fuel-pin.tier-expensive {
+      --pin-border-color: #e11d48;
+      border-color: #e11d48;
+    }
+    .fuel-pin.tier-expensive .pin-price-badge {
+      background-color: #fff1f2;
+      color: #9f1239;
+    }
+
+    .pin-brand-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 9999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      overflow: hidden;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+    }
+
+    .pin-price-text {
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 800;
+      font-size: 14.5px;
+      letter-spacing: -0.04em;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .pin-mode-tag {
+      font-size: 9px;
+      font-weight: 800;
+      line-height: 1;
+      padding: 2px 4px;
+      border-radius: 4px;
+      text-transform: uppercase;
+    }
+
+    /* Cluster personalizzato per mantenere leggibilità su mobile */
+    .custom-cluster-icon {
+      background: rgba(15, 23, 42, 0.92);
+      border: 3px solid #38bdf8;
+      color: #ffffff;
+      border-radius: 9999px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Inter', sans-serif;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.35);
+      transition: transform 0.15s ease;
+    }
+    .custom-cluster-icon:hover {
+      transform: scale(1.08);
+    }
+
+    /* Controlli zoom Leaflet riposizionati per non collidere con UI mobile */
+    .leaflet-top.leaflet-right {
+      top: 138px;
+      right: 10px;
+    }
+    @media (min-width: 768px) {
+      .leaflet-top.leaflet-right {
+        top: 90px;
+        right: 16px;
+      }
+    }
+    .leaflet-control-zoom a {
+      width: 40px !important;
+      height: 40px !important;
+      line-height: 38px !important;
+      font-size: 18px !important;
+      border-radius: 12px !important;
+      margin-bottom: 6px !important;
+      color: #0f172a !important;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.12) !important;
+      border: 1px solid #e2e8f0 !important;
+    }
+
+    /* Bottom sheet transizioni */
+    .bottom-sheet {
+      transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 font-sans antialiased select-none">
+
+  <!-- CONTENITORE PRINCIPALE FULL-SCREEN -->
+  <div class="relative w-full h-full flex flex-col md:flex-row overflow-hidden">
+
+    <!-- BARRA SUPERIORE FLOTTANTE (Mobile-First, controlli rapidi >= 44px) -->
+    <header class="absolute top-0 left-0 right-0 md:left-[400px] lg:left-[430px] z-[1000] p-2.5 sm:p-3.5 pointer-events-none">
+      <div class="max-w-3xl mx-auto flex flex-col gap-2 pointer-events-auto">
+
+        <!-- Riga 1: Ricerca Località + GPS + Stato MIMIT -->
+        <div class="flex items-center gap-2 bg-white/95 backdrop-blur-md rounded-2xl shadow-lg border border-slate-200/90 p-1.5">
+          <!-- Bottone Info/Stato MIMIT -->
+          <button
+            id="btnOpenDataModal"
+            type="button"
+            title="Stato connessione Open Data MIMIT e caricamento CSV"
+            class="flex items-center gap-1.5 px-2.5 h-11 rounded-xl bg-slate-900 text-white hover:bg-slate-800 active:scale-95 transition shrink-0 text-xs font-bold"
+          >
+            <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+            <span id="statusBadgeShort" class="hidden sm:inline">MIMIT</span>
+            <svg class="w-4 h-4 text-slate-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"/>
+            </svg>
+          </button>
+
+          <!-- Input Ricerca Comune / Indirizzo -->
+          <form id="searchForm" class="flex-1 flex items-center min-w-0">
+            <svg class="w-4 h-4 text-slate-400 ml-1.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="8"/><path stroke-linecap="round" d="m21 21-4.3-4.3"/>
+            </svg>
+            <input
+              id="searchInput"
+              type="text"
+              placeholder="Cerca città o indirizzo (es. Ragusa, Milano, Roma)..."
+              class="w-full h-11 px-2.5 bg-transparent text-sm sm:text-base font-medium text-slate-900 placeholder-slate-400 focus:outline-none"
+              autocomplete="off"
+            />
+            <button
+              id="btnClearSearch"
+              type="button"
+              class="hidden px-2 h-9 text-slate-400 hover:text-slate-700"
+              aria-label="Cancella ricerca"
+            >✕</button>
+          </form>
+
+          <!-- Bottone Geolocalizzazione GPS "Vicino a me" -->
+          <button
+            id="btnLocateMe"
+            type="button"
+            title="Centra sulla mia posizione GPS"
+            class="flex items-center justify-center gap-1.5 px-3 h-11 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-sm transition shrink-0"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 2v3m0 14v3m10-10h-3M5 12H2m15.364-5.364-2.121 2.121M8.757 15.243l-2.121 2.121m10.728 0-2.121-2.121M8.757 8.757 6.636 6.636"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+            <span class="hidden sm:inline">Vicino a me</span>
+          </button>
+        </div>
+
+        <!-- Riga 2: Filtri Carburante & Toggle Self / Servito -->
+        <div class="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          <!-- Pillole Carburante -->
+          <div id="fuelTypeSelector" class="flex items-center gap-1.5 bg-white/95 backdrop-blur-md p-1 rounded-2xl shadow-md border border-slate-200/90 shrink-0">
+            <button type="button" data-fuel="Benzina" class="fuel-tab h-10 px-3 sm:px-3.5 rounded-xl text-xs sm:text-sm font-extrabold transition bg-emerald-600 text-white shadow-sm">
+              Benzina
+            </button>
+            <button type="button" data-fuel="Gasolio" class="fuel-tab h-10 px-3 sm:px-3.5 rounded-xl text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-100 transition">
+              Gasolio
+            </button>
+            <button type="button" data-fuel="GPL" class="fuel-tab h-10 px-3 sm:px-3.5 rounded-xl text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-100 transition">
+              GPL
+            </button>
+            <button type="button" data-fuel="Metano" class="fuel-tab h-10 px-3 sm:px-3.5 rounded-xl text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-100 transition">
+              Metano
+            </button>
+          </div>
+
+          <!-- Toggle Self / Servito -->
+          <div class="flex items-center bg-white/95 backdrop-blur-md p-1 rounded-2xl shadow-md border border-slate-200/90 shrink-0">
+            <button type="button" id="btnModeSelf" data-self="1" class="mode-tab h-10 px-3 rounded-xl text-xs sm:text-sm font-extrabold bg-slate-900 text-white transition">
+              Self
+            </button>
+            <button type="button" id="btnModeServito" data-self="0" class="mode-tab h-10 px-3 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-100 transition">
+              Servito
+            </button>
+          </div>
+        </div>
+
+        <!-- Riga 3: Scorciatoie Città Rapide (per test immediato su tutta Italia) -->
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-600 bg-white/90 px-2 py-1 rounded-lg shadow-sm border border-slate-200/70 shrink-0">Zone:</span>
+          <button type="button" data-city="Ragusa" data-lat="36.9269" data-lng="14.7255" data-zoom="13" class="city-chip px-2.5 py-1 rounded-lg bg-white/95 hover:bg-blue-50 text-slate-800 border border-slate-200/90 shadow-sm text-xs font-bold shrink-0 active:scale-95 transition">Ragusa</button>
+          <button type="button" data-city="Roma" data-lat="41.9028" data-lng="12.4964" data-zoom="12" class="city-chip px-2.5 py-1 rounded-lg bg-white/95 hover:bg-blue-50 text-slate-800 border border-slate-200/90 shadow-sm text-xs font-bold shrink-0 active:scale-95 transition">Roma</button>
+          <button type="button" data-city="Milano" data-lat="45.4642" data-lng="9.1900" data-zoom="12" class="city-chip px-2.5 py-1 rounded-lg bg-white/95 hover:bg-blue-50 text-slate-800 border border-slate-200/90 shadow-sm text-xs font-bold shrink-0 active:scale-95 transition">Milano</button>
+          <button type="button" data-city="Napoli" data-lat="40.8518" data-lng="14.2681" data-zoom="12" class="city-chip px-2.5 py-1 rounded-lg bg-white/95 hover:bg-blue-50 text-slate-800 border border-slate-200/90 shadow-sm text-xs font-bold shrink-0 active:scale-95 transition">Napoli</button>
+          <button type="button" data-city="Torino" data-lat="45.0703" data-lng="7.6869" data-zoom="12" class="city-chip px-2.5 py-1 rounded-lg bg-white/95 hover:bg-blue-50 text-slate-800 border border-slate-200/90 shadow-sm text-xs font-bold shrink-0 active:scale-95 transition">Torino</button>
+          <button type="button" data-city="Bologna" data-lat="44.4949" data-lng="11.3426" data-zoom="13" class="city-chip px-2.5 py-1 rounded-lg bg-white/95 hover:bg-blue-50 text-slate-800 border border-slate-200/90 shadow-sm text-xs font-bold shrink-0 active:scale-95 transition">Bologna</button>
+          <button type="button" data-city="Firenze" data-lat="43.7696" data-lng="11.2558" data-zoom="13" class="city-chip px-2.5 py-1 rounded-lg bg-white/95 hover:bg-blue-50 text-slate-800 border border-slate-200/90 shadow-sm text-xs font-bold shrink-0 active:scale-95 transition">Firenze</button>
+        </div>
+
+      </div>
+    </header>
+
+    <!-- SIDEBAR DESKTOP / BOTTOM SHEET MOBILE -->
+    <aside
+      id="stationSheet"
+      class="bottom-sheet fixed md:static bottom-0 left-0 right-0 z-[1001] w-full md:w-[400px] lg:w-[430px] h-[78vh] md:h-full bg-white shadow-[0_-10px_35px_rgba(15,23,42,0.18)] md:shadow-xl border-t md:border-t-0 md:border-r border-slate-200 rounded-t-3xl md:rounded-none flex flex-col shrink-0 translate-y-[calc(78vh-156px)] md:translate-y-0"
+    >
+      <!-- Maniglia di trascinamento / Toggle espansione Mobile -->
+      <div id="sheetDragHandle" class="md:hidden pt-2.5 pb-1.5 px-4 flex flex-col items-center cursor-pointer border-b border-slate-100">
+        <div class="w-12 h-1.5 rounded-full bg-slate-300 mb-2"></div>
+        <div class="w-full flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span id="mobileSheetTitle" class="text-sm font-extrabold text-slate-900">Distributori in zona</span>
+            <span id="stationCountBadgeMobile" class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-xs font-extrabold">0</span>
+          </div>
+          <button type="button" id="btnToggleSheet" class="text-xs font-bold text-blue-600 px-2.5 py-1 rounded-lg bg-blue-50">
+            Espandi ▲
+          </button>
+        </div>
+      </div>
+
+      <!-- Intestazione Desktop -->
+      <div class="hidden md:flex items-center justify-between px-4 py-3.5 border-b border-slate-200 bg-slate-50/80">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-600 text-white font-black text-sm">⛽</span>
+            <h1 class="text-base font-black tracking-tight text-slate-900">Osservaprezzi MIMIT</h1>
+          </div>
+          <p id="dataSourceCaption" class="text-[11px] font-semibold text-slate-500 mt-0.5">Caricamento dati ufficiali...</p>
+        </div>
+        <button
+          type="button"
+          id="btnRefreshMimitDesktop"
+          class="h-10 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 flex items-center gap-1.5 shadow-sm transition"
+          title="Sincronizza con i server Open Data MIMIT"
+        >
+          <svg id="refreshIconDesktop" class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+          </svg>
+          Aggiorna
+        </button>
+      </div>
+
+      <!-- Statistiche Area Visibile (Minimo / Medio / Massimo) -->
+      <div class="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200/80 shrink-0">
+        <div class="grid grid-cols-3 gap-2">
+          <div class="bg-emerald-50/90 border border-emerald-200/80 rounded-xl px-2.5 py-1.5 text-center">
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Minimo</div>
+            <div id="statMin" class="font-mono text-sm sm:text-base font-extrabold text-emerald-900 tabular-nums">--</div>
+          </div>
+          <div class="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-center">
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Media zona</div>
+            <div id="statAvg" class="font-mono text-sm sm:text-base font-extrabold text-slate-800 tabular-nums">--</div>
+          </div>
+          <div class="bg-rose-50/80 border border-rose-200/80 rounded-xl px-2.5 py-1.5 text-center">
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">Massimo</div>
+            <div id="statMax" class="font-mono text-sm sm:text-base font-extrabold text-rose-900 tabular-nums">--</div>
+          </div>
+        </div>
+
+        <!-- Barra Ordinamento & Conteggio -->
+        <div class="flex items-center justify-between mt-2.5">
+          <div class="text-xs font-bold text-slate-600">
+            <span id="visibleCountLabel" class="text-slate-900 font-extrabold">0</span> impianti in mappa
+          </div>
+          <div class="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-lg">
+            <button type="button" id="sortPriceBtn" data-sort="price" class="sort-btn px-2.5 py-1 rounded-md text-xs font-extrabold bg-white text-slate-900 shadow-sm transition">
+              Prezzo ↑
+            </button>
+            <button type="button" id="sortDistBtn" data-sort="distance" class="sort-btn px-2.5 py-1 rounded-md text-xs font-bold text-slate-600 hover:text-slate-900 transition">
+              Distanza ↑
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- CONTENUTO PRINCIPALE: LISTA DISTRIBUTORI O DETTAGLIO IMPIANTO -->
+      <div id="sheetScrollBody" class="flex-1 overflow-y-auto overscroll-contain px-3.5 py-3 space-y-2.5 pb-10">
+        <!-- Popolato dinamicamente via JavaScript -->
+      </div>
+    </aside>
+
+    <!-- MAPPA INTERATTIVA LEAFLET -->
+    <main class="flex-1 h-full relative">
+      <div id="map"></div>
+
+      <!-- Banner Legenda Rapida Pin in basso a destra su Desktop -->
+      <div class="hidden md:flex items-center gap-3 absolute bottom-5 right-4 z-[900] bg-white/95 backdrop-blur-md px-3.5 py-2 rounded-2xl shadow-lg border border-slate-200 text-xs font-bold text-slate-700">
+        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-emerald-600 inline-block"></span> Più conveniente</span>
+        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-amber-500 inline-block"></span> Nella media</span>
+        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-rose-600 inline-block"></span> Più caro</span>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODALE FONTE DATI MIMIT (Stato Live CSV, Proxy CORS & Upload Manuale File MIMIT) -->
+  <div id="mimitModal" class="fixed inset-0 z-[2000] bg-slate-950/65 backdrop-blur-sm hidden items-center justify-center p-3 sm:p-5">
+    <div class="bg-white w-full max-w-xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div>
+          <h2 class="text-base sm:text-lg font-black tracking-tight">Open Data Carburanti MIMIT</h2>
+          <p class="text-xs text-slate-300">Ministero delle Imprese e del Made in Italy</p>
+        </div>
+        <button type="button" id="btnCloseModal" class="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white font-bold">✕</button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-4 text-sm">
+        <!-- Stato Attuale -->
+        <div id="modalStatusBox" class="p-3.5 rounded-2xl border border-amber-200 bg-amber-50 text-amber-950">
+          <div class="font-extrabold text-sm flex items-center gap-2">
+            <span id="modalStatusIcon">⚡</span>
+            <span id="modalStatusTitle">Stato connessione MIMIT</span>
+          </div>
+          <p id="modalStatusDesc" class="text-xs mt-1 leading-relaxed text-amber-900"></p>
+        </div>
+
+        <!-- Sincronizzazione Diretta con Proxy CORS -->
+        <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
+          <div class="font-extrabold text-slate-900">1. Sincronizzazione Live dai Server MIMIT</div>
+          <p class="text-xs text-slate-600 leading-relaxed">
+            Scarica e incrocia in tempo reale <code class="bg-slate-200 px-1 rounded">anagrafica_impianti_attivi.csv</code> e <code class="bg-slate-200 px-1 rounded">prezzo_alle_8.csv</code> tramite gateway CORS pubblici.
+          </p>
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button type="button" id="btnFetchMimitLive" class="h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition flex items-center gap-2">
+              <span>🔄 Scarica Dati Live MIMIT</span>
+            </button>
+            <button type="button" id="btnLoadFallbackDemo" class="h-11 px-4 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs sm:text-sm transition">
+              Usa Dataset Nazionale MIMIT Integrato
+            </button>
+          </div>
+          <div id="fetchProgressLog" class="hidden text-xs font-mono bg-slate-900 text-emerald-400 p-3 rounded-xl overflow-x-auto"></div>
+        </div>
+
+        <!-- Caricamento Manuale CSV MIMIT -->
+        <div class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
+          <div class="font-extrabold text-slate-900">2. Carica File CSV Ufficiali MIMIT dal tuo dispositivo</div>
+          <p class="text-xs text-slate-600 leading-relaxed">
+            Se il firewall aziendale o i server MIMIT bloccano il proxy, puoi scaricare i due file CSV ufficiali da <a href="https://www.mimit.gov.it/it/open-data/elenco-dataset/carburanti-prezzi-praticati-e-anagrafica-degli-impianti" target="_blank" rel="noopener" class="text-blue-600 underline font-bold">mimit.gov.it</a> e caricarli qui (anche trascinandoli):
+          </p>
+
+          <div id="csvDropZone" class="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-2xl p-4 text-center bg-slate-50/70 transition">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+              <label class="block p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-blue-400">
+                <span class="block text-[11px] font-extrabold uppercase text-slate-500">File 1: Anagrafica</span>
+                <span id="labelFileAnagrafica" class="block text-xs font-bold text-slate-800 truncate mt-0.5">anagrafica_impianti_attivi.csv</span>
+                <input type="file" id="inputFileAnagrafica" accept=".csv,.txt" class="hidden" />
+              </label>
+              <label class="block p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-blue-400">
+                <span class="block text-[11px] font-extrabold uppercase text-slate-500">File 2: Prezzi alle 8</span>
+                <span id="labelFilePrezzi" class="block text-xs font-bold text-slate-800 truncate mt-0.5">prezzo_alle_8.csv</span>
+                <input type="file" id="inputFilePrezzi" accept=".csv,.txt" class="hidden" />
+              </label>
+            </div>
+            <button type="button" id="btnProcessManualCsv" class="mt-3 w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm shadow-sm transition">
+              Elabora e Mostra su Mappa i File Selezionati
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICHE NON INVASIVO -->
+  <div id="toastBanner" class="fixed top-36 md:top-24 left-1/2 -translate-x-1/2 z-[2500] pointer-events-none opacity-0 transition-opacity duration-200">
+    <div id="toastMessage" class="px-4 py-2.5 rounded-full bg-slate-900/95 text-white text-xs sm:text-sm font-bold shadow-xl border border-slate-700 whitespace-nowrap"></div>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * CARBURANTI LIVE ITALIA - MOTORE DATI MIMIT, PARSER CSV & MAPPA MOBILE-FIRST
+     * ============================================================================
+     */
+
+    // Endpoint ufficiali Open Data MIMIT
+    const MIMIT_URLS = {
+      anagrafica: 'https://www.mimit.gov.it/images/exportCSV/anagrafica_impianti_attivi.csv',
+      prezzi: 'https://www.mimit.gov.it/images/exportCSV/prezzo_alle_8.csv'
+    };
+
+    // Proxy CORS pubblici ordinati per affidabilità su file di grandi dimensioni
+    const CORS_PROXIES = [
+      (url) => `https://corsproxy.io/?${encodeURIComponent(url)}`,
+      (url) => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+      (url) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(url)}`
+    ];
+
+    // Stato globale dell'applicazione
+    const state = {
+      stations: [],             // Tutti gli impianti normalizzati con mappa prezzi
+      visibleStations: [],      // Impianti filtrati nel viewport + carburante selezionato
+      selectedFuel: 'Benzina',  // 'Benzina' | 'Gasolio' | 'GPL' | 'Metano'
+      isSelf: true,             // true = Self (1), false = Servito (0)
+      sortBy: 'price',          // 'price' | 'distance'
+      selectedStationId: null,  // ID impianto aperto in scheda dettaglio
+      userLocation: null,       // { lat, lng }
+      mapCenter: { lat: 36.9269, lng: 14.7255 }, // Default Ragusa (con quick-jump per tutta Italia)
+      dataSourceMode: 'demo',   // 'live' | 'manual' | 'demo'
+      lastSyncText: '',
+      sheetExpanded: false,
+      manualFiles: {
+        anagraficaText: null,
+        prezziText: null
+      }
+    };
+
+    let map = null;
+    let markerClusterGroup = null;
+    let userLocationMarker = null;
+
+    /**
+     * ============================================================================
+     * 1. ICONE VETTORIALI SVG AD ALTO CONTRASTO PER MARCHI CARBURANTI ITALIANI
+     * ============================================================================
+     */
+    function getBrandVisual(bandieraRaw) {
+      const b = (bandieraRaw || 'Pompa Bianca').toLowerCase();
+
+      if (b.includes('eni') || b.includes('agip')) {
+        return {
+          name: 'Eni',
+          bg: '#FFD100',
+          fg: '#111827',
+          // Cane a sei zampe stilizzato / fiamma Eni ad alto contrasto
+          svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                  <rect width="32" height="32" fill="#FFD100"/>
+                  <path d="M7 22c2-4 5-6 9-6 3 0 5 1.5 7 4l-2.2 1.8C19.3 20 17.8 19 16 19c-2.5 0-4.6 1.2-6.2 3.6L7 22z" fill="#111827"/>
+                  <circle cx="21" cy="11.5" r="3" fill="#111827"/>
+                  <path d="M10 13.5l5-2.5 3 2.5-4.5 2z" fill="#E11D48"/>
+                </svg>`
+        };
+      }
+
+      if (b.includes('q8') || b.includes('kuwait')) {
+        return {
+          name: 'Q8',
+          bg: '#003399',
+          fg: '#FFFFFF',
+          svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                  <rect width="32" height="32" fill="#003399"/>
+                  <polygon points="16,3 29,16 16,29 3,16" fill="#FFD100"/>
+                  <text x="16" y="19.5" text-anchor="middle" font-family="Inter,sans-serif" font-weight="900" font-size="10.5" fill="#003399">Q8</text>
+                </svg>`
+        };
+      }
+
+      if (b.includes('ip') || b.includes('api') || b.includes('italiana petroli')) {
+        return {
+          name: 'IP',
+          bg: '#004B93',
+          fg: '#FFFFFF',
+          svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                  <rect width="32" height="32" fill="#004B93"/>
+                  <path d="M0 24 Q16 18 32 24 L32 32 L0 32 Z" fill="#F97316"/>
+                  <text x="16" y="19" text-anchor="middle" font-family="Inter,sans-serif" font-weight="900" font-size="13" fill="#FFFFFF">IP</text>
+                </svg>`
+        };
+      }
+
+      if (b.includes('esso')) {
+        return {
+          name: 'Esso',
+          bg: '#FFFFFF',
+          fg: '#D91E2A',
+          svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                  <rect width="32" height="32" fill="#FFFFFF"/>
+                  <ellipse cx="16" cy="16" rx="13.5" ry="9.5" fill="none" stroke="#003DA5" stroke-width="2.4"/>
+                  <text x="16" y="19" text-anchor="middle" font-family="Inter,sans-serif" font-weight="900" font-size="8.2" fill="#D91E2A">Esso</text>
+                </svg>`
+        };
+      }
+
+      if (b.includes('tamoil')) {
+        return {
+          name: 'Tamoil',
+          bg: '#D71920',
+          fg: '#FFFFFF',
+          svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                  <rect width="32" height="32" fill="#D71920"/>
+                  <circle cx="16" cy="16" r="11" fill="#003399" stroke="#FFFFFF" stroke-width="1.8"/>
+                  <text x="16" y="20" text-anchor="middle" font-family="Inter,sans-serif" font-weight="900" font-size="12" fill="#FFFFFF">T</text>
+                </svg>`
+        };
+      }
+
+      if (b.includes('repsol')) {
+        return {
+          name: 'Repsol',
+          bg: '#FF6B00',
+          fg: '#FFFFFF',
+          svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                  <rect width="32" height="32" fill="#FFFFFF"/>
+                  <path d="M4 17 C10 9, 22 9, 28 17" fill="#FF6B00"/>
+                  <path d="M4 18 L28 18 L25 23 L7 23 Z" fill="#003366"/>
+                  <circle cx="16" cy="12" r="3.5" fill="#E11D48"/>
+                </svg>`
+        };
+      }
+
+      if (b.includes('shell')) {
+        return {
+          name: 'Shell',
+          bg: '#FBCE07',
+          fg: '#DD1D21',
+          svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                  <rect width="32" height="32" fill="#FBCE07"/>
+                  <path d="M16 6 L25 14 L22 24 L10 24 L7 14 Z" fill="#DD1D21"/>
+                  <path d="M16 9 L21 15 L19 21 L13 21 L11 15 Z" fill="#FBCE07"/>
+                </svg>`
+        };
+      }
+
+      if (b.includes('beyfin')) {
+        return {
+          name: 'Beyfin',
+          bg: '#0072CE',
+          fg: '#FFFFFF',
+          svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                  <rect width="32" height="32" fill="#0072CE"/>
+                  <text x="16" y="20" text-anchor="middle" font-family="Inter,sans-serif" font-weight="900" font-size="11" fill="#FFFFFF">BF</text>
+                </svg>`
+        };
+      }
+
+      if (b.includes('conad') || b.includes('coop') || b.includes('carrefour')) {
+        const label = b.includes('coop') ? 'COOP' : (b.includes('conad') ? 'CND' : 'CRF');
+        return {
+          name: label,
+          bg: '#E11D48',
+          fg: '#FFFFFF',
+          svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                  <rect width="32" height="32" fill="#E11D48"/>
+                  <text x="16" y="19.5" text-anchor="middle" font-family="Inter,sans-serif" font-weight="900" font-size="9" fill="#FFFFFF">${label}</text>
+                </svg>`
+        };
+      }
+
+      if (b.includes('keropetrol') || b.includes('ego') || b.includes('enercoop') || b.includes('costantin')) {
+        const short = (bandieraRaw || 'IND').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'IND';
+        return {
+          name: bandieraRaw,
+          bg: '#0F766E',
+          fg: '#FFFFFF',
+          svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                  <rect width="32" height="32" fill="#0F766E"/>
+                  <text x="16" y="19.5" text-anchor="middle" font-family="Inter,sans-serif" font-weight="900" font-size="9.5" fill="#FFFFFF">${short}</text>
+                </svg>`
+        };
+      }
+
+      // Pompa Bianca / Indipendente
+      return {
+        name: 'Pompa Bianca',
+        bg: '#334155',
+        fg: '#FFFFFF',
+        svg: `<svg viewBox="0 0 32 32" class="w-full h-full">
+                <rect width="32" height="32" fill="#334155"/>
+                <path d="M11 9h7a1.5 1.5 0 0 1 1.5 1.5V23h-10V10.5A1.5 1.5 0 0 1 11 9zm1.5 2.5v4h4v-4h-4zm8.5 1.5 2 2v6a1.5 1.5 0 0 1-3 0v-4h-1" fill="none" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>`
+      };
+    }
+
+    /**
+     * ============================================================================
+     * 2. PARSER CSV RESILIENTE PER FILE UFFICIALI MIMIT
+     *    Gestisce:
+     *    - Prima riga informativa "Estrazione del YYYY-MM-DD"
+     *    - Delimitatore ';'
+     *    - Campi sporchi o virgolette non bilanciate nei nomi degli impianti
+     *    - Join veloce tramite Map su idImpianto
+     * ============================================================================
+     */
+    function splitMimitLine(line) {
+      // I CSV MIMIT usano ';' come separatore. Rimuoviamo eventuali virgolette esterne spurie.
+      const parts = line.split(';');
+      return parts.map(cell => cell.trim().replace(/^"+|"+$/g, ''));
+    }
+
+    function normalizeFuelName(rawDesc) {
+      const d = (rawDesc || '').toLowerCase().trim();
+      if (d === 'benzina' || d.includes('benzina') && !d.includes('special') && !d.includes('plus') && !d.includes('100') && !d.includes('v-power') && !d.includes('wr')) {
+        return 'Benzina';
+      }
+      if (d === 'gasolio' || d.includes('gasolio') && !d.includes('special') && !d.includes('plus') && !d.includes('hi-q') && !d.includes('supreme') && !d.includes('excellium') && !d.includes('blue') && !d.includes('artico') && !d.includes('hv') && !d.includes('hvo')) {
+        return 'Gasolio';
+      }
+      if (d.includes('gpl')) return 'GPL';
+      if (d.includes('metano') || d.includes('gnl') || d.includes('l-gnc')) return 'Metano';
+      return rawDesc.trim(); // Mantiene anche carburanti speciali (es. HVO, Benzina 100 ottani) nella scheda dettaglio
+    }
+
+    function parseMimitCsvDatasets(anagraficaCsvText, prezziCsvText) {
+      // 1. Parsing Prezzi prima (raggruppati per idImpianto) per filtrare solo impianti con prezzi attivi
+      const pricesByStation = new Map();
+      const priceLines = prezziCsvText.split(/\r?\n/);
+      let extractionHeader = '';
+
+      for (let i = 0; i < priceLines.length; i++) {
+        const line = priceLines[i].trim();
+        if (!line) continue;
+
+        if (i === 0 && line.toLowerCase().startsWith('estrazione')) {
+          extractionHeader = line;
+          continue;
+        }
+        if (line.toLowerCase().startsWith('idimpianto;')) continue;
+
+        const cols = splitMimitLine(line);
+        if (cols.length < 5) continue;
+
+        const id = cols[0];
+        const descCarburanteRaw = cols[1];
+        const prezzo = parseFloat(cols[2].replace(',', '.'));
+        const isSelf = cols[3] === '1';
+        const dtComu = cols[4] || '';
+
+        if (!id || isNaN(prezzo) || prezzo <= 0.3 || prezzo > 4.5) continue;
+
+        if (!pricesByStation.has(id)) {
+          pricesByStation.set(id, []);
+        }
+        pricesByStation.get(id).push({
+          rawName: descCarburanteRaw,
+          fuel: normalizeFuelName(descCarburanteRaw),
+          price: prezzo,
+          isSelf: isSelf,
+          updatedAt: dtComu
+        });
+      }
+
+      // 2. Parsing Anagrafica Impianti Attivi e Join su idImpianto
+      const stations = [];
+      const anagLines = anagraficaCsvText.split(/\r?\n/);
+
+      for (let i = 0; i < anagLines.length; i++) {
+        const line = anagLines[i].trim();
+        if (!line) continue;
+        if (line.toLowerCase().startsWith('estrazione')) continue;
+        if (line.toLowerCase().startsWith('idimpianto;')) continue;
+
+        const cols = splitMimitLine(line);
+        // Formato MIMIT: idImpianto;Gestore;Bandiera;Tipo Impianto;Nome Impianto;Indirizzo;Comune;Provincia;Latitudine;Longitudine
+        if (cols.length < 10) continue;
+
+        const id = cols[0];
+        const stationPrices = pricesByStation.get(id);
+        if (!stationPrices || stationPrices.length === 0) continue;
+
+        const lat = parseFloat(cols[8].replace(',', '.'));
+        const lng = parseFloat(cols[9].replace(',', '.'));
+
+        // Validazione coordinate geografiche Italia (lat ~35..47.5, lng ~6..19)
+        if (isNaN(lat) || isNaN(lng) || lat < 35.0 || lat > 47.6 || lng < 6.0 || lng > 19.2) continue;
+
+        stations.push({
+          id,
+          gestore: cols[1] || 'Gestore non indicato',
+          bandiera: cols[2] || 'Pompa Bianca',
+          tipo: cols[3] || 'Stradale',
+          nome: cols[4] || `${cols[2] || 'Distributore'} ${cols[6] || ''}`.trim(),
+          indirizzo: cols[5] || '',
+          comune: cols[6] || '',
+          provincia: cols[7] || '',
+          lat,
+          lng,
+          prices: stationPrices
+        });
+      }
+
+      return { stations, extractionHeader };
+    }
+
+    /**
+     * ============================================================================
+     * 3. FETCH LIVE DAI SERVER UFFICIALI MIMIT CON PROXY CORS & TIMEOUT
+     * ============================================================================
+     */
+    async function fetchWithCorsFallback(targetUrl, logCallback) {
+      let lastError = null;
+      for (let i = 0; i < CORS_PROXIES.length; i++) {
+        const proxyUrl = CORS_PROXIES[i](targetUrl);
+        try {
+          if (logCallback) logCallback(`Tentativo gateway ${i + 1}/${CORS_PROXIES.length}...`);
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 14000);
+
+          const response = await fetch(proxyUrl, { signal: controller.signal });
+          clearTimeout(timeoutId);
+
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          const text = await response.text();
+          if (!text || text.length < 200 || !text.includes(';')) {
+            throw new Error('Risposta CSV non valida o vuota');
+          }
+          return text;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      throw lastError || new Error('Impossibile raggiungere i server MIMIT');
+    }
+
+    async function syncLiveMimitData(silent = false) {
+      const logEl = document.getElementById('fetchProgressLog');
+      const refreshIcon = document.getElementById('refreshIconDesktop');
+
+      if (refreshIcon) refreshIcon.classList.add('animate-spin');
+      if (logEl && !silent) {
+        logEl.classList.remove('hidden');
+        logEl.textContent = 'Connessione ai server Open Data MIMIT in corso...';
+      }
+
+      try {
+        const [anagText, prezziText] = await Promise.all([
+          fetchWithCorsFallback(MIMIT_URLS.anagrafica, (msg) => {
+            if (logEl && !silent) logEl.textContent = `Anagrafica: ${msg}`;
+          }),
+          fetchWithCorsFallback(MIMIT_URLS.prezzi, (msg) => {
+            if (logEl && !silent) logEl.textContent = `Prezzi alle 8: ${msg}`;
+          })
+        ]);
+
+        if (logEl && !silent) logEl.textContent = 'Parsing e indicizzazione impianti italiani...';
+
+        const parsed = parseMimitCsvDatasets(anagText, prezziText);
+        if (parsed.stations.length < 50) {
+          throw new Error('Dataset incompleto ricevuto dal proxy');
+        }
+
+        state.stations = parsed.stations;
+        state.dataSourceMode = 'live';
+        state.lastSyncText = parsed.extractionHeader || new Date().toLocaleDateString('it-IT');
+
+        updateDataSourceStatusUI();
+        refreshMapAndList();
+
+        if (logEl && !silent) {
+          logEl.textContent = `✓ Caricati ${parsed.stations.length.toLocaleString('it-IT')} distributori ufficiali MIMIT!`;
+        }
+        showToast(`✓ Sincronizzati ${parsed.stations.length.toLocaleString('it-IT')} impianti LIVE MIMIT`);
+      } catch (err) {
+        console.warn('Fallback su dataset integrato MIMIT:', err.message);
+        if (state.stations.length === 0) {
+          loadIntegratedMimitDataset();
+        }
+        updateDataSourceStatusUI();
+        if (logEl && !silent) {
+          logEl.textContent = `⚠ Proxy CORS bloccato dal server MIMIT (${err.message}). Attivo dataset nazionale integrato o carica CSV manuali.`;
+        }
+        if (!silent) {
+          showToast('Server MIMIT occupati: attivo dataset integrato (puoi caricare CSV manuali)');
+        }
+      } finally {
+        if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 4. DATASET NAZIONALE INTEGRATO CON SCHEMA ESATTO MIMIT
+     *    Copre Ragusa/Sicilia, Roma, Milano, Napoli, Torino, Bologna, Firenze
+     *    con coordinate reali e prezzi realistici Self/Servito.
+     * ============================================================================
+     */
+    function loadIntegratedMimitDataset() {
+      const todayStr = new Date().toLocaleDateString('it-IT') + ' 08:00:00';
+      const rawStations = [
+        // --- RAGUSA E DINTORNI (Area locale predefinita) ---
+        { id: '41201', bandiera: 'Eni', nome: 'Eni Station Viale delle Americhe', indirizzo: 'Viale delle Americhe, 185', comune: 'RAGUSA', provincia: 'RG', lat: 36.9189, lng: 14.7142, bS: 1.749, bV: 1.919, gS: 1.639, gV: 1.809, gpl: 0.729 },
+        { id: '41202', bandiera: 'Q8', nome: 'Q8 Easy Via Archimede', indirizzo: 'Via Archimede, 240', comune: 'RAGUSA', provincia: 'RG', lat: 36.9245, lng: 14.7298, bS: 1.735, bV: null, gS: 1.625, gV: null, gpl: null },
+        { id: '41203', bandiera: 'IP', nome: 'IP Matic Corso Italia', indirizzo: 'Corso Italia, 412', comune: 'RAGUSA', provincia: 'RG', lat: 36.9312, lng: 14.7365, bS: 1.769, bV: 1.939, gS: 1.659, gV: 1.829, gpl: 0.745 },
+        { id: '41204', bandiera: 'Esso', nome: 'Esso Ragusa Ovest SS115', indirizzo: 'SS 115 Km 314', comune: 'RAGUSA', provincia: 'RG', lat: 36.9135, lng: 14.6980, bS: 1.729, bV: 1.899, gS: 1.619, gV: 1.789, gpl: 0.719 },
+        { id: '41205', bandiera: 'Tamoil', nome: 'Tamoil Zona Industriale', indirizzo: 'Viale 14 Zona Industriale', comune: 'RAGUSA', provincia: 'RG', lat: 36.8992, lng: 14.7064, bS: 1.719, bV: 1.879, gS: 1.609, gV: 1.769, gpl: 0.709, metano: 1.389 },
+        { id: '41206', bandiera: 'Pompa Bianca', nome: 'Iblea Carburanti Indipendente', indirizzo: 'Via Fieramosca, 88', comune: 'RAGUSA', provincia: 'RG', lat: 36.9350, lng: 14.7185, bS: 1.709, bV: 1.829, gS: 1.599, gV: 1.719, gpl: 0.699 },
+        { id: '41207', bandiera: 'Repsol', nome: 'Repsol Modica Sorda', indirizzo: 'Via Risorgimento, 112', comune: 'MODICA', provincia: 'RG', lat: 36.8465, lng: 14.7621, bS: 1.745, bV: 1.915, gS: 1.635, gV: 1.805, gpl: 0.735 },
+        { id: '41208', bandiera: 'Conad', nome: 'Conad Self 24h Ibleo', indirizzo: 'Viale Europa, 45', comune: 'RAGUSA', provincia: 'RG', lat: 36.9162, lng: 14.7250, bS: 1.699, bV: null, gS: 1.589, gV: null, gpl: null },
+
+        // --- ROMA ---
+        { id: '10101', bandiera: 'Eni', nome: 'Eni Live Station Cristoforo Colombo', indirizzo: 'Via Cristoforo Colombo, 430', comune: 'ROMA', provincia: 'RM', lat: 41.8542, lng: 12.4865, bS: 1.769, bV: 1.959, gS: 1.659, gV: 1.849, gpl: 0.719, metano: 1.369 },
+        { id: '10102', bandiera: 'Q8', nome: 'Q8 Easy Via Tiburtina', indirizzo: 'Via Tiburtina, 610', comune: 'ROMA', provincia: 'RM', lat: 41.9125, lng: 12.5480, bS: 1.739, bV: null, gS: 1.629, gV: null, gpl: null },
+        { id: '10103', bandiera: 'IP', nome: 'IP Via Appia Nuova', indirizzo: 'Via Appia Nuova, 520', comune: 'ROMA', provincia: 'RM', lat: 41.8715, lng: 12.5240, bS: 1.789, bV: 1.979, gS: 1.679, gV: 1.869, gpl: 0.739 },
+        { id: '10104', bandiera: 'Esso', nome: 'Esso Prati Lungotevere', indirizzo: 'Lungotevere delle Armi, 22', comune: 'ROMA', provincia: 'RM', lat: 41.9168, lng: 12.4712, bS: 1.819, bV: 2.019, gS: 1.709, gV: 1.909, gpl: null },
+        { id: '10105', bandiera: 'Tamoil', nome: 'Tamoil Via Aurelia', indirizzo: 'Via Aurelia, 390', comune: 'ROMA', provincia: 'RM', lat: 41.8965, lng: 12.4290, bS: 1.729, bV: 1.899, gS: 1.619, gV: 1.789, gpl: 0.699 },
+        { id: '10106', bandiera: 'Pompa Bianca', nome: 'EnerRoma Carburanti', indirizzo: 'Via Casilina, 890', comune: 'ROMA', provincia: 'RM', lat: 41.8740, lng: 12.5780, bS: 1.705, bV: 1.835, gS: 1.595, gV: 1.725, gpl: 0.689, metano: 1.329 },
+        { id: '10107', bandiera: 'Shell', nome: 'Shell Viale Marconi', indirizzo: 'Viale Guglielmo Marconi, 210', comune: 'ROMA', provincia: 'RM', lat: 41.8665, lng: 12.4695, bS: 1.755, bV: 1.935, gS: 1.645, gV: 1.825, gpl: 0.725 },
+
+        // --- MILANO ---
+        { id: '20101', bandiera: 'Eni', nome: 'Eni Station Viale Certosa', indirizzo: 'Viale Certosa, 145', comune: 'MILANO', provincia: 'MI', lat: 45.4968, lng: 9.1425, bS: 1.779, bV: 1.979, gS: 1.669, gV: 1.869, gpl: 0.735, metano: 1.399 },
+        { id: '20102', bandiera: 'Q8', nome: 'Q8 Viale Fulvio Testi', indirizzo: 'Viale Fulvio Testi, 92', comune: 'MILANO', provincia: 'MI', lat: 45.5120, lng: 9.2055, bS: 1.749, bV: 1.929, gS: 1.639, gV: 1.819, gpl: 0.719 },
+        { id: '20103', bandiera: 'Esso', nome: 'Esso Lorenteggio', indirizzo: 'Via Lorenteggio, 180', comune: 'MILANO', provincia: 'MI', lat: 45.4512, lng: 9.1310, bS: 1.759, bV: 1.949, gS: 1.649, gV: 1.839, gpl: null },
+        { id: '20104', bandiera: 'IP', nome: 'IP Corso Sempione', indirizzo: 'Corso Sempione, 78', comune: 'MILANO', provincia: 'MI', lat: 45.4815, lng: 9.1642, bS: 1.829, bV: 2.029, gS: 1.719, gV: 1.919, gpl: null },
+        { id: '20105', bandiera: 'Tamoil', nome: 'Tamoil Ripamonti', indirizzo: 'Via Giuseppe Ripamonti, 290', comune: 'MILANO', provincia: 'MI', lat: 45.4325, lng: 9.2015, bS: 1.735, bV: 1.905, gS: 1.625, gV: 1.795, gpl: 0.709, metano: 1.359 },
+        { id: '20106', bandiera: 'Keropetrol', nome: 'Keropetrol Milano Est', indirizzo: 'Via Palmanova, 160', comune: 'MILANO', provincia: 'MI', lat: 45.4985, lng: 9.2480, bS: 1.715, bV: 1.855, gS: 1.605, gV: 1.745, gpl: 0.695 },
+
+        // --- NAPOLI ---
+        { id: '30101', bandiera: 'Eni', nome: 'Eni Via Marina', indirizzo: 'Via Amerigo Vespucci, 90', comune: 'NAPOLI', provincia: 'NA', lat: 40.8465, lng: 14.2745, bS: 1.765, bV: 1.945, gS: 1.655, gV: 1.835, gpl: 0.715 },
+        { id: '30102', bandiera: 'Q8', nome: 'Q8 Fuorigrotta Viale Augusto', indirizzo: 'Viale Augusto, 112', comune: 'NAPOLI', provincia: 'NA', lat: 40.8285, lng: 14.1985, bS: 1.739, bV: 1.909, gS: 1.629, gV: 1.799, gpl: 0.699 },
+        { id: '30103', bandiera: 'IP', nome: 'IP Vomero Via Cilea', indirizzo: 'Via Francesco Cilea, 185', comune: 'NAPOLI', provincia: 'NA', lat: 40.8442, lng: 14.2190, bS: 1.799, bV: 1.979, gS: 1.689, gV: 1.869, gpl: null },
+        { id: '30104', bandiera: 'Pompa Bianca', nome: 'Partenope Carburanti', indirizzo: 'Via Galileo Ferraris, 140', comune: 'NAPOLI', provincia: 'NA', lat: 40.8510, lng: 14.2860, bS: 1.712, bV: 1.842, gS: 1.602, gV: 1.732, gpl: 0.679, metano: 1.349 },
+
+        // --- TORINO ---
+        { id: '50101', bandiera: 'Eni', nome: 'Eni Corso Francia', indirizzo: 'Corso Francia, 215', comune: 'TORINO', provincia: 'TO', lat: 45.0762, lng: 7.6385, bS: 1.759, bV: 1.939, gS: 1.649, gV: 1.829, gpl: 0.719, metano: 1.349 },
+        { id: '50102', bandiera: 'Esso', nome: 'Esso Corso Vittorio Emanuele II', indirizzo: 'Corso Vittorio Emanuele II, 110', comune: 'TORINO', provincia: 'TO', lat: 45.0645, lng: 7.6690, bS: 1.789, bV: 1.969, gS: 1.679, gV: 1.859, gpl: null },
+        { id: '50103', bandiera: 'Conad', nome: 'Conad Self Torino Nord', indirizzo: 'Corso Romania, 460', comune: 'TORINO', provincia: 'TO', lat: 45.1180, lng: 7.7095, bS: 1.699, bV: null, gS: 1.589, gV: null, gpl: 0.689 },
+        { id: '50104', bandiera: 'Tamoil', nome: 'Tamoil Corso Unione Sovietica', indirizzo: 'Corso Unione Sovietica, 340', comune: 'TORINO', provincia: 'TO', lat: 45.0320, lng: 7.6480, bS: 1.735, bV: 1.905, gS: 1.625, gV: 1.795, gpl: 0.705 },
+
+        // --- BOLOGNA ---
+        { id: '60101', bandiera: 'IP', nome: 'IP Via Stalingrado', indirizzo: 'Via Stalingrado, 65', comune: 'BOLOGNA', provincia: 'BO', lat: 44.5145, lng: 11.3565, bS: 1.755, bV: 1.935, gS: 1.645, gV: 1.825, gpl: 0.709, metano: 1.329 },
+        { id: '60102', bandiera: 'Q8', nome: 'Q8 Easy Via Emilia Ponente', indirizzo: 'Via Emilia Ponente, 280', comune: 'BOLOGNA', provincia: 'BO', lat: 44.5082, lng: 11.2985, bS: 1.729, bV: null, gS: 1.619, gV: null, gpl: null },
+        { id: '60103', bandiera: 'Beyfin', nome: 'Beyfin Bologna San Donato', indirizzo: 'Via San Donato, 152', comune: 'BOLOGNA', provincia: 'BO', lat: 44.5065, lng: 11.3780, bS: 1.719, bV: 1.879, gS: 1.609, gV: 1.769, gpl: 0.695 },
+
+        // --- FIRENZE ---
+        { id: '70101', bandiera: 'Beyfin', nome: 'Beyfin Viale Guidoni', indirizzo: 'Viale Alessandro Guidoni, 95', comune: 'FIRENZE', provincia: 'FI', lat: 43.7945, lng: 11.2240, bS: 1.725, bV: 1.885, gS: 1.615, gV: 1.775, gpl: 0.699, metano: 1.359 },
+        { id: '70102', bandiera: 'Eni', nome: 'Eni Lungarno Colombo', indirizzo: 'Lungarno Cristoforo Colombo, 34', comune: 'FIRENZE', provincia: 'FI', lat: 43.7652, lng: 11.2815, bS: 1.785, bV: 1.965, gS: 1.675, gV: 1.855, gpl: null },
+        { id: '70103', bandiera: 'Q8', nome: 'Q8 Via Senese', indirizzo: 'Via Senese, 140', comune: 'FIRENZE', provincia: 'FI', lat: 43.7485, lng: 11.2390, bS: 1.749, bV: 1.919, gS: 1.639, gV: 1.809, gpl: 0.719 }
+      ];
+
+      state.stations = rawStations.map(s => {
+        const prices = [];
+        if (s.bS) prices.push({ rawName: 'Benzina', fuel: 'Benzina', price: s.bS, isSelf: true, updatedAt: todayStr });
+        if (s.bV) prices.push({ rawName: 'Benzina', fuel: 'Benzina', price: s.bV, isSelf: false, updatedAt: todayStr });
+        if (s.gS) prices.push({ rawName: 'Gasolio', fuel: 'Gasolio', price: s.gS, isSelf: true, updatedAt: todayStr });
+        if (s.gV) prices.push({ rawName: 'Gasolio', fuel: 'Gasolio', price: s.gV, isSelf: false, updatedAt: todayStr });
+        if (s.gpl) prices.push({ rawName: 'GPL', fuel: 'GPL', price: s.gpl, isSelf: false, updatedAt: todayStr });
+        if (s.metano) prices.push({ rawName: 'Metano', fuel: 'Metano', price: s.metano, isSelf: false, updatedAt: todayStr });
+
+        return {
+          id: s.id,
+          gestore: `${s.bandiera} Italia S.p.A.`,
+          bandiera: s.bandiera,
+          tipo: 'Stradale',
+          nome: s.nome,
+          indirizzo: s.indirizzo,
+          comune: s.comune,
+          provincia: s.provincia,
+          lat: s.lat,
+          lng: s.lng,
+          prices
+        };
+      });
+
+      state.dataSourceMode = 'demo';
+      state.lastSyncText = `Schema MIMIT • ${new Date().toLocaleDateString('it-IT')}`;
+      updateDataSourceStatusUI();
+      refreshMapAndList();
+    }
+
+    /**
+     * ============================================================================
+     * 5. CALCOLI GEOGRAFICI E FILTRAGGIO VIEWPORT / RAGGIO
+     * ============================================================================
+     */
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function getMatchingPriceEntry(station) {
+      // GPL e Metano in Italia sono quasi esclusivamente Servito (isSelf = false).
+      // Se l'utente sceglie GPL o Metano, mostriamo automaticamente il prezzo disponibile anche se il toggle è su "Self".
+      const isGaseous = state.selectedFuel === 'GPL' || state.selectedFuel === 'Metano';
+      if (isGaseous) {
+        return station.prices.find(p => p.fuel === state.selectedFuel) || null;
+      }
+      return station.prices.find(p => p.fuel === state.selectedFuel && p.isSelf === state.isSelf) || null;
+    }
+
+    function refreshMapAndList() {
+      if (!map) return;
+
+      const bounds = map.getBounds();
+      const center = map.getCenter();
+      const refPoint = state.userLocation || { lat: center.lat, lng: center.lng };
+
+      // Estendiamo leggermente i bounds per evitare pop-in ai bordi
+      const paddedBounds = bounds.pad(0.15);
+
+      const candidates = [];
+      for (let i = 0; i < state.stations.length; i++) {
+        const st = state.stations[i];
+        if (!paddedBounds.contains([st.lat, st.lng])) continue;
+
+        const priceObj = getMatchingPriceEntry(st);
+        if (!priceObj) continue;
+
+        const distKm = haversineKm(refPoint.lat, refPoint.lng, st.lat, st.lng);
+        candidates.push({
+          ...st,
+          activePrice: priceObj.price,
+          activeIsSelf: priceObj.isSelf,
+          activeUpdatedAt: priceObj.updatedAt,
+          distanceKm: distKm
+        });
+      }
+
+      // Limitiamo a 250 pin nell'area visibile per fluidità assoluta anche su smartphone datati
+      candidates.sort((a, b) => a.activePrice - b.activePrice);
+      const capped = candidates.slice(0, 250);
+
+      // Calcolo statistiche min / avg / max dell'area visibile
+      let minP = Infinity, maxP = -Infinity, sumP = 0;
+      capped.forEach(s => {
+        if (s.activePrice < minP) minP = s.activePrice;
+        if (s.activePrice > maxP) maxP = s.activePrice;
+        sumP += s.activePrice;
+      });
+
+      const avgP = capped.length > 0 ? sumP / capped.length : 0;
+
+      // Assegnazione fascia convenienza (tier) relativa alla zona visibile
+      capped.forEach(s => {
+        if (capped.length <= 2 || maxP - minP < 0.015) {
+          s.tier = 'tier-cheap';
+        } else {
+          const ratio = (s.activePrice - minP) / (maxP - minP);
+          if (ratio <= 0.35) s.tier = 'tier-cheap';
+          else if (ratio <= 0.72) s.tier = 'tier-mid';
+          else s.tier = 'tier-expensive';
+        }
+        s.savings50L = maxP > s.activePrice ? (maxP - s.activePrice) * 50 : 0;
+      });
+
+      // Ordinamento richiesto dall'utente
+      if (state.sortBy === 'distance') {
+        capped.sort((a, b) => a.distanceKm - b.distanceKm);
+      } else {
+        capped.sort((a, b) => a.activePrice - b.activePrice);
+      }
+
+      state.visibleStations = capped;
+
+      // Aggiorna UI Statistiche
+      document.getElementById('statMin').textContent = capped.length ? `${minP.toFixed(3)} €` : '--';
+      document.getElementById('statAvg').textContent = capped.length ? `${avgP.toFixed(3)} €` : '--';
+      document.getElementById('statMax').textContent = capped.length ? `${maxP.toFixed(3)} €` : '--';
+      document.getElementById('visibleCountLabel').textContent = capped.length;
+      document.getElementById('stationCountBadgeMobile').textContent = capped.length;
+
+      renderMapMarkers(capped);
+      renderSheetContent();
+    }
+
+    /**
+     * ============================================================================
+     * 6. RENDERING PIN AD ALTA LEGGIBILITÀ SU LEAFLET + CLUSTERING INTELLIGENTE
+     * ============================================================================
+     */
+    function createStationDivIcon(station) {
+      const brand = getBrandVisual(station.bandiera);
+      const isSelected = state.selectedStationId === station.id;
+      const modeLabel = station.activeIsSelf ? 'SELF' : 'SERV';
+      const modeTagClasses = station.activeIsSelf
+        ? 'bg-slate-800 text-white'
+        : 'bg-amber-100 text-amber-900 border border-amber-300';
+
+      const html = `
+        <div class="fuel-pin ${station.tier} ${isSelected ? 'is-selected' : ''}" role="button" aria-label="${station.bandiera} ${station.activePrice.toFixed(3)} euro">
+          <div class="pin-brand-icon" style="background:${brand.bg}">
+            ${brand.svg}
+          </div>
+          <div class="flex flex-col items-start pr-0.5">
+            <div class="flex items-center gap-1">
+              <span class="pin-price-text">${station.activePrice.toFixed(3)}</span>
+              <span class="text-[10px] font-bold opacity-75">€</span>
+            </div>
+            <div class="flex items-center gap-1 mt-0.5">
+              <span class="text-[9.5px] font-extrabold tracking-tight opacity-85 max-w-[54px] truncate">${brand.name}</span>
+              <span class="pin-mode-tag ${isSelected ? 'bg-sky-400 text-slate-950' : modeTagClasses}">${modeLabel}</span>
+            </div>
+          </div>
+        </div>
+      `;
+
+      return L.divIcon({
+        html,
+        className: 'fuel-pin-wrapper',
+        iconSize: [0, 0],
+        iconAnchor: [0, 0]
+      });
+    }
+
+    function renderMapMarkers(stations) {
+      markerClusterGroup.clearLayers();
+
+      const markers = stations.map(st => {
+        const marker = L.marker([st.lat, st.lng], {
+          icon: createStationDivIcon(st),
+          zIndexOffset: state.selectedStationId === st.id ? 2000 : (st.tier === 'tier-cheap' ? 500 : 100)
+        });
+
+        marker.on('click', () => {
+          selectStation(st.id, false);
+        });
+
+        return marker;
+      });
+
+      markerClusterGroup.addLayers(markers);
+    }
+
+    /**
+     * ============================================================================
+     * 7. RENDERING LISTA DISTRIBUTORI E SCHEDA DETTAGLIO (BOTTOM SHEET / SIDEBAR)
+     * ============================================================================
+     */
+    function selectStation(stationId, panToStation = true) {
+      state.selectedStationId = stationId;
+      const st = state.stations.find(s => s.id === stationId);
+      if (st && panToStation && map) {
+        map.setView([st.lat, st.lng], Math.max(map.getZoom(), 15), { animate: true });
+      }
+      // Su mobile espandiamo automaticamente il bottom sheet per mostrare i dettagli
+      setMobileSheetExpanded(true);
+      refreshMapAndList();
+    }
+
+    function renderSheetContent() {
+      const container = document.getElementById('sheetScrollBody');
+
+      // Se c'è un distributore selezionato, mostriamo la Scheda Dettaglio Completa
+      if (state.selectedStationId) {
+        const st = state.stations.find(s => s.id === state.selectedStationId);
+        if (st) {
+          const brand = getBrandVisual(st.bandiera);
+          const refPoint = state.userLocation || map.getCenter();
+          const distKm = haversineKm(refPoint.lat, refPoint.lng, st.lat, st.lng);
+          const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lng}`;
+          const appleMapsUrl = `https://maps.apple.com/?daddr=${st.lat},${st.lng}`;
+
+          // Ordiniamo tutti i prezzi disponibili per questo impianto
+          const sortedPrices = [...st.prices].sort((a, b) => {
+            if (a.fuel === b.fuel) return a.isSelf ? -1 : 1;
+            return a.fuel.localeCompare(b.fuel);
+          });
+
+          const latestDate = sortedPrices[0]?.updatedAt || 'Aggiornamento MIMIT odierno';
+
+          container.innerHTML = `
+            <div class="space-y-3.5 animate-fadeIn">
+              <!-- Pulsante Torna alla Lista -->
+              <button type="button" id="btnBackToList" class="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition">
+                ← Tutti i distributori in zona
+              </button>
+
+              <!-- Header Impianto -->
+              <div class="p-4 rounded-2xl bg-slate-900 text-white shadow-md">
+                <div class="flex items-start gap-3">
+                  <div class="w-12 h-12 rounded-2xl overflow-hidden shrink-0 border-2 border-white/20" style="background:${brand.bg}">
+                    ${brand.svg}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2">
+                      <span class="px-2 py-0.5 rounded-md bg-white/15 text-[11px] font-extrabold uppercase tracking-wide">${st.bandiera}</span>
+                      <span class="text-xs font-bold text-sky-400">${distKm.toFixed(1)} km</span>
+                    </div>
+                    <h2 class="text-base font-black leading-snug mt-1 break-words">${st.nome}</h2>
+                    <p class="text-xs text-slate-300 mt-0.5">${st.indirizzo} • ${st.comune} (${st.provincia})</p>
+                  </div>
+                </div>
+
+                <!-- Pulsanti Navigazione Diretta -->
+                <div class="grid grid-cols-2 gap-2 mt-4">
+                  <a href="${googleMapsUrl}" target="_blank" rel="noopener" class="h-11 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow transition">
+                    <span>🧭 Google Maps</span>
+                  </a>
+                  <a href="${appleMapsUrl}" target="_blank" rel="noopener" class="h-11 rounded-xl bg-white/15 hover:bg-white/25 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition">
+                    <span>🗺️ Apple Maps</span>
+                  </a>
+                </div>
+              </div>
+
+              <!-- Tabella Completa Prezzi Carburanti MIMIT -->
+              <div class="rounded-2xl border border-slate-200 overflow-hidden bg-white">
+                <div class="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <span class="text-xs font-extrabold text-slate-800">Listino Ufficiale MIMIT</span>
+                  <span class="text-[11px] font-semibold text-slate-500">ID #${st.id}</span>
+                </div>
+                <div class="divide-y divide-slate-100">
+                  ${sortedPrices.map(p => {
+                    const isCurrentFuel = p.fuel === state.selectedFuel;
+                    return `
+                      <div class="px-3.5 py-3 flex items-center justify-between ${isCurrentFuel ? 'bg-emerald-50/60' : ''}">
+                        <div>
+                          <div class="flex items-center gap-2">
+                            <span class="text-sm font-extrabold text-slate-900">${p.rawName}</span>
+                            <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase ${p.isSelf ? 'bg-slate-900 text-white' : 'bg-amber-100 text-amber-900'}">
+                              ${p.isSelf ? 'Self' : 'Servito'}
+                            </span>
+                          </div>
+                          <div class="text-[11px] text-slate-400 mt-0.5">Com. MIMIT: ${p.updatedAt || latestDate}</div>
+                        </div>
+                        <div class="font-mono text-lg font-extrabold text-slate-900 tabular-nums">
+                          ${p.price.toFixed(3)} <span class="text-xs font-sans font-bold text-slate-500">€/L</span>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <!-- Info Gestore -->
+              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 space-y-1">
+                <div><span class="font-bold text-slate-800">Gestore:</span> ${st.gestore}</div>
+                <div><span class="font-bold text-slate-800">Tipologia impianto:</span> ${st.tipo}</div>
+                <div><span class="font-bold text-slate-800">Coordinate GPS:</span> ${st.lat.toFixed(5)}, ${st.lng.toFixed(5)}</div>
+              </div>
+            </div>
+          `;
+
+          document.getElementById('btnBackToList').addEventListener('click', () => {
+            state.selectedStationId = null;
+            refreshMapAndList();
+          });
+          return;
+        }
+      }
+
+      // Altrimenti mostriamo la Lista dei distributori visibili in mappa
+      if (state.visibleStations.length === 0) {
+        container.innerHTML = `
+          <div class="p-6 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-300 space-y-2">
+            <div class="text-2xl">🗺️</div>
+            <div class="text-sm font-extrabold text-slate-800">Nessun distributore di ${state.selectedFuel} (${state.isSelf ? 'Self' : 'Servito'}) in questa vista</div>
+            <p class="text-xs text-slate-500">Allarga lo zoom sulla mappa, cambia modalità Self/Servito oppure seleziona una città dalle scorciatoie in alto.</p>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = state.visibleStations.map((st, idx) => {
+        const brand = getBrandVisual(st.bandiera);
+        const badgeColor = st.tier === 'tier-cheap'
+          ? 'bg-emerald-600 text-white'
+          : (st.tier === 'tier-mid' ? 'bg-amber-500 text-white' : 'bg-rose-600 text-white');
+
+        const savingsHtml = st.savings50L >= 0.50
+          ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">Risparmi ${st.savings50L.toFixed(2)}€ su 50L</span>`
+          : '';
+
+        return `
+          <article
+            data-station-id="${st.id}"
+            class="station-card p-3 rounded-2xl bg-white hover:bg-slate-50 active:scale-[0.99] border border-slate-200/90 shadow-sm cursor-pointer transition flex items-center justify-between gap-3"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-11 h-11 rounded-2xl overflow-hidden border border-slate-200 shadow-sm" style="background:${brand.bg}">
+                  ${brand.svg}
+                </div>
+                ${idx === 0 && state.sortBy === 'price' ? '<span class="absolute -top-1.5 -left-1.5 px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[9px] font-black shadow">TOP</span>' : ''}
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-black text-slate-900 truncate">${st.bandiera}</span>
+                  <span class="text-[11px] font-bold text-slate-400">• ${st.distanceKm.toFixed(1)} km</span>
+                </div>
+                <div class="text-xs font-semibold text-slate-700 truncate">${st.nome}</div>
+                <div class="text-[11px] text-slate-500 truncate">${st.indirizzo}, ${st.comune}</div>
+                ${savingsHtml ? `<div class="mt-1">${savingsHtml}</div>` : ''}
+              </div>
+            </div>
+
+            <div class="flex flex-col items-end shrink-0">
+              <div class="px-2.5 py-1.5 rounded-xl ${badgeColor} font-mono text-base font-extrabold tabular-nums shadow-sm">
+                ${st.activePrice.toFixed(3)}
+              </div>
+              <span class="text-[10px] font-extrabold uppercase text-slate-500 mt-1">
+                ${st.activeIsSelf ? 'Self' : 'Servito'} • €/L
+              </span>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      // Event listener sulle card
+      container.querySelectorAll('.station-card').forEach(card => {
+        card.addEventListener('click', () => {
+          const id = card.getAttribute('data-station-id');
+          selectStation(id, true);
+        });
+      });
+    }
+
+    /**
+     * ============================================================================
+     * 8. GEOCODING NOMINATIM & GEOLOCALIZZAZIONE GPS
+     * ============================================================================
+     */
+    async function searchLocationNominatim(query) {
+      if (!query || query.trim().length < 2) return;
+      showToast(`Ricerca "${query}" in corso...`);
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=it&limit=1&q=${encodeURIComponent(query)}`;
+        const res = await fetch(url, {
+          headers: { 'Accept-Language': 'it' }
+        });
+        const data = await res.json();
+        if (data && data.length > 0) {
+          const lat = parseFloat(data[0].lat);
+          const lng = parseFloat(data[0].lon);
+          state.selectedStationId = null;
+          map.setView([lat, lng], 13, { animate: true });
+          showToast(`📍 ${data[0].display_name.split(',')[0]}`);
+        } else {
+          showToast('Località non trovata in Italia');
+        }
+      } catch (e) {
+        showToast('Errore durante la ricerca della località');
+      }
+    }
+
+    function locateUserGPS() {
+      if (!navigator.geolocation) {
+        showToast('Geolocalizzazione non supportata dal browser');
+        return;
+      }
+      showToast('Rilevamento posizione GPS...');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const { latitude, longitude } = pos.coords;
+          state.userLocation = { lat: latitude, lng: longitude };
+          state.selectedStationId = null;
+
+          if (userLocationMarker) {
+            userLocationMarker.setLatLng([latitude, longitude]);
+          } else {
+            userLocationMarker = L.circleMarker([latitude, longitude], {
+              radius: 9,
+              fillColor: '#2563eb',
+              color: '#ffffff',
+              weight: 3,
+              opacity: 1,
+              fillOpacity: 1
+            }).addTo(map).bindPopup('La tua posizione attuale');
+          }
+
+          map.setView([latitude, longitude], 14, { animate: true });
+          refreshMapAndList();
+          showToast('📍 Posizione aggiornata');
+        },
+        () => {
+          showToast('Permesso GPS negato o non disponibile');
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    }
+
+    /**
+     * ============================================================================
+     * 9. GESTIONE UI, BOTTOM SHEET MOBILE E MODALE MIMIT
+     * ============================================================================
+     */
+    function updateDataSourceStatusUI() {
+      const dot = document.getElementById('statusDot');
+      const caption = document.getElementById('dataSourceCaption');
+      const modalTitle = document.getElementById('modalStatusTitle');
+      const modalDesc = document.getElementById('modalStatusDesc');
+      const modalBox = document.getElementById('modalStatusBox');
+
+      if (state.dataSourceMode === 'live') {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+        caption.textContent = `LIVE MIMIT CSV (${state.stations.length.toLocaleString('it-IT')} impianti)`;
+        modalTitle.textContent = 'LIVE MIMIT CSV ATTIVO';
+        modalDesc.textContent = `Connesso ai dati ufficiali MIMIT (${state.lastSyncText}). Totale impianti attivi caricati: ${state.stations.length.toLocaleString('it-IT')}.`;
+        modalBox.className = 'p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-950';
+      } else if (state.dataSourceMode === 'manual') {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-sky-400';
+        caption.textContent = `CSV MIMIT LOCALE (${state.stations.length.toLocaleString('it-IT')} impianti)`;
+        modalTitle.textContent = 'FILE CSV MIMIT CARICATI MANUALMENTE';
+        modalDesc.textContent = `Elaborati con successo ${state.stations.length.toLocaleString('it-IT')} impianti dai file CSV ufficiali selezionati.`;
+        modalBox.className = 'p-3.5 rounded-2xl border border-sky-200 bg-sky-50 text-sky-950';
+      } else {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+        caption.textContent = `DATI DEMO MIMIT • Clicca MIMIT per CSV Live`;
+        modalTitle.textContent = 'DATI DEMO REALISTICI MIMIT ATTIVI';
+        modalDesc.textContent = 'Stai visualizzando il dataset nazionale integrato con schema ufficiale MIMIT. Premi "Scarica Dati Live MIMIT" o carica i file CSV ufficiali.';
+        modalBox.className = 'p-3.5 rounded-2xl border border-amber-200 bg-amber-50 text-amber-950';
+      }
+    }
+
+    function setMobileSheetExpanded(expanded) {
+      state.sheetExpanded = expanded;
+      const sheet = document.getElementById('stationSheet');
+      const btn = document.getElementById('btnToggleSheet');
+      if (window.innerWidth >= 768) return;
+
+      if (expanded) {
+        sheet.classList.remove('translate-y-[calc(78vh-156px)]');
+        sheet.classList.add('translate-y-0');
+        btn.textContent = 'Mappa ▼';
+      } else {
+        sheet.classList.add('translate-y-[calc(78vh-156px)]');
+        sheet.classList.remove('translate-y-0');
+        btn.textContent = 'Espandi ▲';
+      }
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const banner = document.getElementById('toastBanner');
+      const text = document.getElementById('toastMessage');
+      text.textContent = msg;
+      banner.classList.remove('opacity-0');
+      banner.classList.add('opacity-100');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        banner.classList.remove('opacity-100');
+        banner.classList.add('opacity-0');
+      }, 3000);
+    }
+
+    function initEventListeners() {
+      // Selezione Carburante (Benzina, Gasolio, GPL, Metano)
+      document.querySelectorAll('.fuel-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.fuel-tab').forEach(b => {
+            b.className = 'fuel-tab h-10 px-3 sm:px-3.5 rounded-xl text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-100 transition';
+          });
+          btn.className = 'fuel-tab h-10 px-3 sm:px-3.5 rounded-xl text-xs sm:text-sm font-extrabold transition bg-emerald-600 text-white shadow-sm';
+          state.selectedFuel = btn.getAttribute('data-fuel');
+
+          // Se GPL o Metano, informiamo che il rifornimento è Servito
+          if (state.selectedFuel === 'GPL' || state.selectedFuel === 'Metano') {
+            showToast(`${state.selectedFuel}: visualizzazione tariffe rifornimento Servito`);
+          }
+          refreshMapAndList();
+        });
+      });
+
+      // Toggle Self / Servito
+      document.querySelectorAll('.mode-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.mode-tab').forEach(b => {
+            b.className = 'mode-tab h-10 px-3 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-100 transition';
+          });
+          btn.className = 'mode-tab h-10 px-3 rounded-xl text-xs sm:text-sm font-extrabold bg-slate-900 text-white transition';
+          state.isSelf = btn.getAttribute('data-self') === '1';
+          refreshMapAndList();
+        });
+      });
+
+      // Scorciatoie Città
+      document.querySelectorAll('.city-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          const lat = parseFloat(chip.getAttribute('data-lat'));
+          const lng = parseFloat(chip.getAttribute('data-lng'));
+          const zoom = parseInt(chip.getAttribute('data-zoom'), 10);
+          state.selectedStationId = null;
+          map.setView([lat, lng], zoom, { animate: true });
+          setMobileSheetExpanded(false);
+        });
+      });
+
+      // Ricerca Nominatim
+      const searchForm = document.getElementById('searchForm');
+      const searchInput = document.getElementById('searchInput');
+      const btnClear = document.getElementById('btnClearSearch');
+
+      searchInput.addEventListener('input', () => {
+        btnClear.classList.toggle('hidden', searchInput.value.length === 0);
+      });
+
+      btnClear.addEventListener('click', () => {
+        searchInput.value = '';
+        btnClear.classList.add('hidden');
+        searchInput.focus();
+      });
+
+      searchForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        searchInput.blur();
+        searchLocationNominatim(searchInput.value);
+      });
+
+      // Geolocalizzazione GPS
+      document.getElementById('btnLocateMe').addEventListener('click', locateUserGPS);
+
+      // Ordinamento Prezzo vs Distanza
+      document.querySelectorAll('.sort-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.sort-btn').forEach(b => {
+            b.className = 'sort-btn px-2.5 py-1 rounded-md text-xs font-bold text-slate-600 hover:text-slate-900 transition';
+          });
+          btn.className = 'sort-btn px-2.5 py-1 rounded-md text-xs font-extrabold bg-white text-slate-900 shadow-sm transition';
+          state.sortBy = btn.getAttribute('data-sort');
+          renderSheetContent();
+        });
+      });
+
+      // Bottom Sheet Toggle su Mobile
+      document.getElementById('sheetDragHandle').addEventListener('click', () => {
+        setMobileSheetExpanded(!state.sheetExpanded);
+      });
+
+      // Modale Dati MIMIT
+      const modal = document.getElementById('mimitModal');
+      document.getElementById('btnOpenDataModal').addEventListener('click', () => {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      });
+      document.getElementById('btnCloseModal').addEventListener('click', () => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      });
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) {
+          modal.classList.add('hidden');
+          modal.classList.remove('flex');
+        }
+      });
+
+      document.getElementById('btnFetchMimitLive').addEventListener('click', () => syncLiveMimitData(false));
+      document.getElementById('btnRefreshMimitDesktop').addEventListener('click', () => syncLiveMimitData(false));
+      document.getElementById('btnLoadFallbackDemo').addEventListener('click', () => {
+        loadIntegratedMimitDataset();
+        showToast('Caricato dataset nazionale MIMIT integrato');
+      });
+
+      // Upload File CSV Manuali (File Picker & Drag/Drop)
+      const inputAnag = document.getElementById('inputFileAnagrafica');
+      const inputPrezzi = document.getElementById('inputFilePrezzi');
+
+      inputAnag.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        document.getElementById('labelFileAnagrafica').textContent = `✓ ${file.name}`;
+        state.manualFiles.anagraficaText = await file.text();
+      });
+
+      inputPrezzi.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        document.getElementById('labelFilePrezzi').textContent = `✓ ${file.name}`;
+        state.manualFiles.prezziText = await file.text();
+      });
+
+      const dropZone = document.getElementById('csvDropZone');
+      dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.classList.add('border-blue-500', 'bg-blue-50');
+      });
+      dropZone.addEventListener('dragleave', () => {
+        dropZone.classList.remove('border-blue-500', 'bg-blue-50');
+      });
+      dropZone.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('border-blue-500', 'bg-blue-50');
+        const files = Array.from(e.dataTransfer.files);
+        for (const f of files) {
+          const text = await f.text();
+          if (f.name.toLowerCase().includes('anagrafica') || text.toLowerCase().includes('bandiera;')) {
+            state.manualFiles.anagraficaText = text;
+            document.getElementById('labelFileAnagrafica').textContent = `✓ ${f.name}`;
+          } else if (f.name.toLowerCase().includes('prezz') || text.toLowerCase().includes('desccarburante;')) {
+            state.manualFiles.prezziText = text;
+            document.getElementById('labelFilePrezzi').textContent = `✓ ${f.name}`;
+          }
+        }
+      });
+
+      document.getElementById('btnProcessManualCsv').addEventListener('click', () => {
+        if (!state.manualFiles.anagraficaText || !state.manualFiles.prezziText) {
+          showToast('Seleziona entrambi i file CSV del MIMIT (Anagrafica + Prezzi)');
+          return;
+        }
+        const parsed = parseMimitCsvDatasets(state.manualFiles.anagraficaText, state.manualFiles.prezziText);
+        if (parsed.stations.length === 0) {
+          showToast('Nessun impianto valido trovato nei CSV caricati');
+          return;
+        }
+        state.stations = parsed.stations;
+        state.dataSourceMode = 'manual';
+        state.lastSyncText = parsed.extractionHeader || 'CSV Locale MIMIT';
+        updateDataSourceStatusUI();
+        refreshMapAndList();
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        showToast(`✓ Caricati ${parsed.stations.length.toLocaleString('it-IT')} impianti dai tuoi CSV MIMIT!`);
+      });
+    }
+
+    /**
+     * ============================================================================
+     * 10. INIZIALIZZAZIONE MAPPA LEAFLET AL WINDOW.ONLOAD
+     * ============================================================================
+     */
+    window.onload = function () {
+      map = L.map('map', {
+        center: [state.mapCenter.lat, state.mapCenter.lng],
+        zoom: 13,
+        zoomControl: false,
+        attributionControl: true
+      });
+
+      // Controllo zoom posizionato in alto a destra
+      L.control.zoom({ position: 'topright' }).addTo(map);
+
+      // Mappa base pulita CartoDB Positron per far risaltare al massimo i pin colorati
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO • Dati: MIMIT',
+        subdomains: 'abcd',
+        maxZoom: 19
+      }).addTo(map);
+
+      // Clustering intelligente con raggio calibrato per non sovrapporre i pin su mobile
+      markerClusterGroup = L.markerClusterGroup({
+        maxClusterRadius: 46,
+        spiderfyOnMaxZoom: true,
+        showCoverageOnHover: false,
+        zoomToBoundsOnClick: true,
+        iconCreateFunction: function (cluster) {
+          const count = cluster.getChildCount();
+          return L.divIcon({
+            html: `<div class="custom-cluster-icon" style="width:44px;height:44px;">
+                     <span class="text-xs font-black leading-none">${count}</span>
+                     <span class="text-[8px] font-bold uppercase text-sky-300 mt-0.5">pompe</span>
+                   </div>`,
+            className: 'fuel-pin-wrapper',
+            iconSize: [44, 44]
+          });
+        }
+      });
+      map.addLayer(markerClusterGroup);
+
+      // Aggiorna la lista e i pin quando l'utente sposta o zooma la mappa
+      let moveTimeout = null;
+      map.on('moveend', () => {
+        clearTimeout(moveTimeout);
+        moveTimeout = setTimeout(() => {
+          refreshMapAndList();
+        }, 120);
+      });
+
+      // Chiude scheda dettaglio se si tocca lo sfondo vuoto della mappa
+      map.on('click', () => {
+        if (state.selectedStationId) {
+          state.selectedStationId = null;
+          refreshMapAndList();
+        }
+      });
+
+      initEventListeners();
+
+      // Carica immediatamente il dataset integrato MIMIT per reattività istantanea
+      // e tenta in background la sincronizzazione LIVE con i server MIMIT
+      loadIntegratedMimitDataset();
+      syncLiveMimitData(true);
+    };
+  </script>
+</body>
+</html>
