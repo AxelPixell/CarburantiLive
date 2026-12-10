@@ -226,6 +226,11 @@
       border: 1px solid #e2e8f0 !important;
     }
 
+    /* Stile pulito e leggermente attenuato per tile OpenStreetMap standard */
+    .osm-clean-tiles {
+      filter: saturate(0.88) brightness(1.02) contrast(0.98);
+    }
+
     /* Bottom sheet transizioni */
     .bottom-sheet {
       transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
@@ -420,6 +425,19 @@
     <main class="flex-1 h-full relative">
       <div id="map"></div>
 
+      <!-- Selettore Stile Mappa (Zero API Key, Zero Filigrana) -->
+      <div id="mapLayerSwitcher" class="fixed md:absolute top-[142px] md:top-[90px] left-2.5 md:left-4 z-[950] flex items-center gap-1 bg-white/95 backdrop-blur-md p-1 rounded-2xl shadow-lg border border-slate-200/90">
+        <button type="button" data-basemap="light" class="basemap-btn h-8 px-2.5 rounded-xl text-[11px] font-extrabold bg-slate-900 text-white shadow-sm transition">
+          Chiara
+        </button>
+        <button type="button" data-basemap="osm" class="basemap-btn h-8 px-2.5 rounded-xl text-[11px] font-bold text-slate-700 hover:bg-slate-100 transition">
+          Stradale
+        </button>
+        <button type="button" data-basemap="satellite" class="basemap-btn h-8 px-2.5 rounded-xl text-[11px] font-bold text-slate-700 hover:bg-slate-100 transition">
+          Satellite
+        </button>
+      </div>
+
       <!-- Banner Legenda Rapida Pin in basso a destra su Desktop -->
       <div class="hidden md:flex items-center gap-3 absolute bottom-5 right-4 z-[900] bg-white/95 backdrop-blur-md px-3.5 py-2 rounded-2xl shadow-lg border border-slate-200 text-xs font-bold text-slate-700">
         <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-emerald-600 inline-block"></span> Più conveniente</span>
@@ -543,6 +561,8 @@
     let map = null;
     let markerClusterGroup = null;
     let userLocationMarker = null;
+    let baseLayers = {};
+    let activeBaseLayer = null;
 
     /**
      * ============================================================================
@@ -1638,12 +1658,62 @@
       // Controllo zoom posizionato in alto a destra
       L.control.zoom({ position: 'topright' }).addTo(map);
 
-      // Mappa base pulita CartoDB Positron per far risaltare al massimo i pin colorati
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap &copy; CARTO • Dati: MIMIT',
-        subdomains: 'abcd',
+      // Layer 1 (Default): ArcGIS World Light Gray Base + Reference Labels (100% gratuito, senza API Key, zero filigrana)
+      const arcgisLightLayer = L.layerGroup([
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+          attribution: '&copy; Esri, HERE, Garmin, OpenStreetMap • Dati: MIMIT',
+          maxZoom: 16
+        }),
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+          maxZoom: 16,
+          pane: 'overlayPane'
+        })
+      ]);
+
+      // Layer 2: OpenStreetMap Stradale Standard con filtro cromatico pulito
+      const osmStandardLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors • Dati: MIMIT',
+        className: 'osm-clean-tiles',
         maxZoom: 19
-      }).addTo(map);
+      });
+
+      // Layer 3: Esri World Imagery (Satellite ad alta risoluzione senza API Key)
+      const esriSatelliteLayer = L.layerGroup([
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+          attribution: '&copy; Esri, Maxar, Earthstar Geographics • Dati: MIMIT',
+          maxZoom: 19
+        }),
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+          maxZoom: 19,
+          pane: 'overlayPane'
+        })
+      ]);
+
+      baseLayers = {
+        light: arcgisLightLayer,
+        osm: osmStandardLayer,
+        satellite: esriSatelliteLayer
+      };
+
+      activeBaseLayer = baseLayers.light;
+      activeBaseLayer.addTo(map);
+
+      // Gestione cambio stile mappa dal selettore rapido
+      document.querySelectorAll('.basemap-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const targetKey = btn.getAttribute('data-basemap');
+          if (!baseLayers[targetKey] || baseLayers[targetKey] === activeBaseLayer) return;
+
+          map.removeLayer(activeBaseLayer);
+          activeBaseLayer = baseLayers[targetKey];
+          activeBaseLayer.addTo(map);
+
+          document.querySelectorAll('.basemap-btn').forEach(b => {
+            b.className = 'basemap-btn h-8 px-2.5 rounded-xl text-[11px] font-bold text-slate-700 hover:bg-slate-100 transition';
+          });
+          btn.className = 'basemap-btn h-8 px-2.5 rounded-xl text-[11px] font-extrabold bg-slate-900 text-white shadow-sm transition';
+        });
+      });
 
       // Clustering intelligente con raggio calibrato per non sovrapporre i pin su mobile
       markerClusterGroup = L.markerClusterGroup({
