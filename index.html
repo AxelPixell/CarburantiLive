@@ -425,6 +425,20 @@
     <main class="flex-1 h-full relative">
       <div id="map"></div>
 
+      <!-- Pulsante Flottante "Cerca in questa zona" al trascinamento mappa -->
+      <div id="searchAreaWrapper" class="hidden fixed md:absolute top-[192px] md:top-[142px] left-1/2 -translate-x-1/2 z-[960]">
+        <button
+          type="button"
+          id="btnSearchThisArea"
+          class="h-10 px-4 rounded-full bg-slate-900/95 hover:bg-blue-600 text-white text-xs sm:text-sm font-extrabold shadow-xl border border-slate-700 flex items-center gap-2 active:scale-95 transition backdrop-blur-md"
+        >
+          <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z"/>
+          </svg>
+          <span>Cerca in questa zona</span>
+        </button>
+      </div>
+
       <!-- Selettore Stile Mappa (Zero API Key, Zero Filigrana) -->
       <div id="mapLayerSwitcher" class="fixed md:absolute top-[142px] md:top-[90px] left-2.5 md:left-4 z-[950] flex items-center gap-1 bg-white/95 backdrop-blur-md p-1 rounded-2xl shadow-lg border border-slate-200/90">
         <button type="button" data-basemap="light" class="basemap-btn h-8 px-2.5 rounded-xl text-[11px] font-extrabold bg-slate-900 text-white shadow-sm transition">
@@ -465,21 +479,21 @@
             <span id="modalStatusIcon">⚡</span>
             <span id="modalStatusTitle">Stato connessione MIMIT</span>
           </div>
-          <p id="modalStatusDesc" class="text-xs mt-1 leading-relaxed text-amber-900"></p>
-        </div>
-
-        <!-- Sincronizzazione Diretta con Proxy CORS -->
+        <!-- Sincronizzazione Diretta con API Live Render & Proxy CORS MIMIT -->
         <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
-          <div class="font-extrabold text-slate-900">1. Sincronizzazione Live dai Server MIMIT</div>
+          <div class="font-extrabold text-slate-900">1. API Live Prezzi Carburante & Open Data MIMIT</div>
           <p class="text-xs text-slate-600 leading-relaxed">
-            Scarica e incrocia in tempo reale <code class="bg-slate-200 px-1 rounded">anagrafica_impianti_attivi.csv</code> e <code class="bg-slate-200 px-1 rounded">prezzo_alle_8.csv</code> tramite gateway CORS pubblici.
+            Recupera i distributori reali nella zona inquadrata tramite <code class="bg-slate-200 px-1 rounded">prezzi-carburante.onrender.com/api/distributori</code> oppure incrocia i CSV ufficiali MIMIT.
           </p>
           <div class="flex flex-wrap gap-2 pt-1">
+            <button type="button" id="btnFetchApiLive" class="h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-sm transition flex items-center gap-2">
+              <span>📡 Ricarica API Live Zona</span>
+            </button>
             <button type="button" id="btnFetchMimitLive" class="h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition flex items-center gap-2">
-              <span>🔄 Scarica Dati Live MIMIT</span>
+              <span>🔄 CSV MIMIT Diretti</span>
             </button>
             <button type="button" id="btnLoadFallbackDemo" class="h-11 px-4 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs sm:text-sm transition">
-              Usa Dataset Nazionale MIMIT Integrato
+              Dataset Demo Integrato
             </button>
           </div>
           <div id="fetchProgressLog" class="hidden text-xs font-mono bg-slate-900 text-emerald-400 p-3 rounded-xl overflow-x-auto"></div>
@@ -522,11 +536,9 @@
   <script>
     /**
      * ============================================================================
-     * CARBURANTI LIVE ITALIA - MOTORE DATI MIMIT, PARSER CSV & MAPPA MOBILE-FIRST
-     * ============================================================================
-     */
+    // Endpoint API Live Render + Open Data MIMIT
+    const RENDER_API_URL = 'https://prezzi-carburante.onrender.com/api/distributori';
 
-    // Endpoint ufficiali Open Data MIMIT
     const MIMIT_URLS = {
       anagrafica: 'https://www.mimit.gov.it/images/exportCSV/anagrafica_impianti_attivi.csv',
       prezzi: 'https://www.mimit.gov.it/images/exportCSV/prezzo_alle_8.csv'
@@ -548,8 +560,10 @@
       sortBy: 'price',          // 'price' | 'distance'
       selectedStationId: null,  // ID impianto aperto in scheda dettaglio
       userLocation: null,       // { lat, lng }
-      mapCenter: { lat: 36.9269, lng: 14.7255 }, // Default Ragusa (con quick-jump per tutta Italia)
-      dataSourceMode: 'demo',   // 'live' | 'manual' | 'demo'
+      mapCenter: { lat: 36.9269, lng: 14.7255 }, // Default Ragusa (aggiornato da GPS o ricerca)
+      dataSourceMode: 'api',    // 'api' | 'live' | 'manual' | 'demo'
+      isFetchingApi: false,
+      lastApiQueryKey: '',
       lastSyncText: '',
       sheetExpanded: false,
       manualFiles: {
@@ -828,9 +842,254 @@
 
     /**
      * ============================================================================
-     * 3. FETCH LIVE DAI SERVER UFFICIALI MIMIT CON PROXY CORS & TIMEOUT
+     * 3. FETCH LIVE DA PREZZI-CARBURANTE.ONRENDER.COM + ADATTATORE JSON RESILIENTE
      * ============================================================================
      */
+    function inferBrandFromText(bandieraRaw, nomeRaw, gestoreRaw) {
+      const explicit = (bandieraRaw || '').trim();
+      if (explicit && explicit.toLowerCase() !== 'pompa bianca' && explicit.toLowerCase() !== 'indipendente') {
+        return explicit;
+      }
+      const combined = `${explicit} ${nomeRaw || ''} ${gestoreRaw || ''}`.toLowerCase();
+      if (combined.includes('eni') || combined.includes('agip')) return 'Eni';
+      if (combined.includes('q8') || combined.includes('kuwait')) return 'Q8';
+      if (combined.includes('ip ') || combined.startsWith('ip') || combined.includes('italiana petroli')) return 'IP';
+      if (combined.includes('esso')) return 'Esso';
+      if (combined.includes('tamoil')) return 'Tamoil';
+      if (combined.includes('repsol')) return 'Repsol';
+      if (combined.includes('shell')) return 'Shell';
+      if (combined.includes('beyfin')) return 'Beyfin';
+      if (combined.includes('conad')) return 'Conad';
+      if (combined.includes('coop') || combined.includes('enercoop')) return 'Coop';
+      if (combined.includes('keropetrol')) return 'Keropetrol';
+      return explicit || 'Pompa Bianca';
+    }
+
+    function parseBooleanSelf(rawVal) {
+      if (typeof rawVal === 'boolean') return rawVal;
+      if (typeof rawVal === 'number') return rawVal === 1;
+      if (typeof rawVal === 'string') {
+        const v = rawVal.trim().toLowerCase();
+        if (v === '1' || v === 'true' || v === 'self' || v === 'si' || v === 'sì') return true;
+        if (v === '0' || v === 'false' || v === 'servito' || v === 'no') return false;
+      }
+      return true; // Default Self se non specificato dall'API
+    }
+
+    function normalizeApiStationItem(item, index, fuelLabel) {
+      if (!item || typeof item !== 'object') return null;
+
+      // Estrazione coordinate flessibile
+      const rawLat = item.lat ?? item.latitude ?? item.latitudine ?? item.coords?.lat ?? item.location?.lat;
+      const rawLng = item.lng ?? item.lon ?? item.longitude ?? item.longitudine ?? item.coords?.lng ?? item.coords?.lon ?? item.location?.lng;
+      const lat = parseFloat(String(rawLat ?? '').replace(',', '.'));
+      const lng = parseFloat(String(rawLng ?? '').replace(',', '.'));
+
+      if (isNaN(lat) || isNaN(lng) || lat < 35.0 || lat > 47.6 || lng < 6.0 || lng > 19.2) {
+        return null;
+      }
+
+      const nome = String(item.nome ?? item.name ?? item.impianto ?? item.nomeImpianto ?? '').trim();
+      const gestore = String(item.gestore ?? item.ragioneSociale ?? item.owner ?? 'Gestore MIMIT').trim();
+      const rawBandiera = String(item.bandiera ?? item.marchio ?? item.brand ?? item.compagnia ?? '').trim();
+      const bandiera = inferBrandFromText(rawBandiera, nome, gestore);
+
+      const indirizzo = String(item.indirizzo ?? item.address ?? item.via ?? '').trim();
+      const comune = String(item.comune ?? item.city ?? item.citta ?? item.localita ?? '').trim();
+      const provincia = String(item.provincia ?? item.prov ?? '').trim();
+      const tipo = String(item.tipo ?? item.tipoImpianto ?? 'Stradale').trim();
+      const updatedAt = String(item.dataComunicazione ?? item.aggiornamento ?? item.updatedAt ?? item.data ?? 'Aggiornato oggi').trim();
+
+      const id = String(item.id ?? item.idImpianto ?? item._id ?? `api_${lat.toFixed(5)}_${lng.toFixed(5)}_${index}`);
+
+      // Estrazione prezzi (può essere singolo campo prezzo oppure array/oggetto carburanti)
+      const prices = [];
+      const isGaseous = fuelLabel === 'GPL' || fuelLabel === 'Metano';
+
+      if (Array.isArray(item.carburanti) || Array.isArray(item.prices)) {
+        const list = item.carburanti || item.prices;
+        list.forEach(p => {
+          const val = parseFloat(String(p.prezzo ?? p.price ?? '').replace(',', '.'));
+          if (!isNaN(val) && val > 0.3 && val < 4.5) {
+            const pFuel = normalizeFuelName(p.carburante ?? p.fuel ?? p.nome ?? fuelLabel);
+            const pSelf = (pFuel === 'GPL' || pFuel === 'Metano') ? false : parseBooleanSelf(p.isSelf ?? p.self ?? p.modalita);
+            prices.push({
+              rawName: p.carburante ?? p.fuel ?? pFuel,
+              fuel: pFuel,
+              price: val,
+              isSelf: pSelf,
+              updatedAt: p.dataComunicazione ?? updatedAt
+            });
+          }
+        });
+      }
+
+      // Se l'API restituisce il singolo prezzo piatto per il carburante richiesto
+      if (prices.length === 0) {
+        const rawPrice = item.prezzo ?? item.price ?? item.prezzoSelf ?? item.prezzoServito;
+        const priceVal = parseFloat(String(rawPrice ?? '').replace(',', '.'));
+        if (!isNaN(priceVal) && priceVal > 0.3 && priceVal < 4.5) {
+          const hasExplicitMode = item.isSelf !== undefined || item.self !== undefined || item.modalita !== undefined;
+          const isSelfFlag = isGaseous ? false : (hasExplicitMode ? parseBooleanSelf(item.isSelf ?? item.self ?? item.modalita) : state.isSelf);
+
+          prices.push({
+            rawName: fuelLabel,
+            fuel: fuelLabel,
+            price: priceVal,
+            isSelf: isSelfFlag,
+            updatedAt
+          });
+        }
+      }
+
+      if (prices.length === 0) return null;
+
+      return {
+        id,
+        gestore,
+        bandiera,
+        tipo,
+        nome: nome || `${bandiera} ${comune}`.trim() || 'Distributore Carburanti',
+        indirizzo: indirizzo || 'Indirizzo non disponibile',
+        comune,
+        provincia,
+        lat,
+        lng,
+        prices
+      };
+    }
+
+    function computeRadiusKmFromMap() {
+      if (!map) return 15;
+      const bounds = map.getBounds();
+      const center = map.getCenter();
+      const northEast = bounds.getNorthEast();
+      const dist = haversineKm(center.lat, center.lng, northEast.lat, northEast.lng);
+      return Math.min(25, Math.max(8, Math.round(dist)));
+    }
+
+    async function fetchFromRenderApi(options = {}) {
+      const { force = false, silent = false } = options;
+      if (!map) return;
+
+      // Se l'utente ha caricato manualmente i CSV MIMIT o il feed diretto completo, non sovrascriviamo
+      if (!force && (state.dataSourceMode === 'manual' || state.dataSourceMode === 'live')) {
+        refreshMapAndList();
+        return;
+      }
+
+      const center = map.getCenter();
+      const fuelMap = {
+        'Benzina': 'benzina',
+        'Gasolio': 'gasolio',
+        'GPL': 'gpl',
+        'Metano': 'metano'
+      };
+      const apiFuel = fuelMap[state.selectedFuel] || 'benzina';
+      const distanceKm = computeRadiusKmFromMap();
+      const queryKey = `${center.lat.toFixed(3)}_${center.lng.toFixed(3)}_${distanceKm}_${apiFuel}`;
+
+      if (!force && queryKey === state.lastApiQueryKey && state.dataSourceMode === 'api' && state.stations.length > 0) {
+        refreshMapAndList();
+        return;
+      }
+
+      state.isFetchingApi = true;
+      const logEl = document.getElementById('fetchProgressLog');
+      const refreshIcon = document.getElementById('refreshIconDesktop');
+      const searchAreaWrapper = document.getElementById('searchAreaWrapper');
+
+      if (searchAreaWrapper) searchAreaWrapper.classList.add('hidden');
+      if (refreshIcon) refreshIcon.classList.add('animate-spin');
+
+      // Aggiorna UI per segnalare possibile cold-start Render
+      const dot = document.getElementById('statusDot');
+      const caption = document.getElementById('dataSourceCaption');
+      if (dot) dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping';
+      if (caption) caption.textContent = 'Connessione API Live (attendi risveglio server)...';
+      if (logEl && !silent) {
+        logEl.classList.remove('hidden');
+        logEl.textContent = `Interrogazione API Live (${apiFuel}, raggio ${distanceKm} km)...`;
+      }
+
+      const slowWakeTimer = setTimeout(() => {
+        if (state.isFetchingApi) {
+          showToast('⏳ Risveglio server prezzi in corso (può richiedere 15-20s)...');
+        }
+      }, 3200);
+
+      try {
+        const params = new URLSearchParams({
+          latitude: center.lat.toFixed(6),
+          longitude: center.lng.toFixed(6),
+          distance: String(distanceKm),
+          fuel: apiFuel,
+          results: '100'
+        });
+
+        const url = `${RENDER_API_URL}?${params.toString()}`;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 26000); // 26s per gestire il cold start di Render
+
+        const response = await fetch(url, { signal: controller.signal });
+        clearTimeout(timeoutId);
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const payload = await response.json();
+        const rawList = Array.isArray(payload)
+          ? payload
+          : (Array.isArray(payload?.distributori)
+              ? payload.distributori
+              : (Array.isArray(payload?.data)
+                  ? payload.data
+                  : (Array.isArray(payload?.results) ? payload.results : [])));
+
+        const normalized = [];
+        for (let i = 0; i < rawList.length; i++) {
+          const st = normalizeApiStationItem(rawList[i], i, state.selectedFuel);
+          if (st) normalized.push(st);
+        }
+
+        if (normalized.length === 0) {
+          throw new Error('Nessun distributore restituito per questa area');
+        }
+
+        state.stations = normalized;
+        state.dataSourceMode = 'api';
+        state.lastApiQueryKey = queryKey;
+        state.lastSyncText = `API Live • Raggio ${distanceKm} km • ${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`;
+
+        updateDataSourceStatusUI();
+        refreshMapAndList();
+
+        if (logEl && !silent) {
+          logEl.textContent = `✓ Ricevuti ${normalized.length} distributori reali dall'API Live!`;
+        }
+        showToast(`✓ Trovati ${normalized.length} distributori reali in zona`);
+      } catch (err) {
+        console.warn('Errore chiamata API Live Render:', err.message);
+        if (state.stations.length === 0) {
+          loadIntegratedMimitDataset();
+        } else {
+          updateDataSourceStatusUI();
+          refreshMapAndList();
+        }
+        if (logEl && !silent) {
+          logEl.textContent = `⚠ API Live non raggiungibile (${err.message}). Attivo dataset di riserva.`;
+        }
+        if (!silent) {
+          showToast(`API Live non disponibile (${err.message}): attivo fallback`);
+        }
+      } finally {
+        clearTimeout(slowWakeTimer);
+        state.isFetchingApi = false;
+        if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+      }
+    }
+
     async function fetchWithCorsFallback(targetUrl, logCallback) {
       let lastError = null;
       for (let i = 0; i < CORS_PROXIES.length; i++) {
@@ -1020,12 +1279,18 @@
 
     function getMatchingPriceEntry(station) {
       // GPL e Metano in Italia sono quasi esclusivamente Servito (isSelf = false).
-      // Se l'utente sceglie GPL o Metano, mostriamo automaticamente il prezzo disponibile anche se il toggle è su "Self".
       const isGaseous = state.selectedFuel === 'GPL' || state.selectedFuel === 'Metano';
       if (isGaseous) {
         return station.prices.find(p => p.fuel === state.selectedFuel) || null;
       }
-      return station.prices.find(p => p.fuel === state.selectedFuel && p.isSelf === state.isSelf) || null;
+      // Se l'API restituisce un unico prezzo per l'impianto senza distinzione Self/Servito, lo mostriamo comunque
+      const exactMatch = station.prices.find(p => p.fuel === state.selectedFuel && p.isSelf === state.isSelf);
+      if (exactMatch) return exactMatch;
+
+      if (state.dataSourceMode === 'api') {
+        return station.prices.find(p => p.fuel === state.selectedFuel) || null;
+      }
+      return null;
     }
 
     function refreshMapAndList() {
@@ -1364,6 +1629,7 @@
           state.selectedStationId = null;
           map.setView([lat, lng], 13, { animate: true });
           showToast(`📍 ${data[0].display_name.split(',')[0]}`);
+          fetchFromRenderApi({ force: true, silent: true });
         } else {
           showToast('Località non trovata in Italia');
         }
@@ -1398,7 +1664,7 @@
           }
 
           map.setView([latitude, longitude], 14, { animate: true });
-          refreshMapAndList();
+          fetchFromRenderApi({ force: true, silent: true });
           showToast('📍 Posizione aggiornata');
         },
         () => {
@@ -1420,7 +1686,13 @@
       const modalDesc = document.getElementById('modalStatusDesc');
       const modalBox = document.getElementById('modalStatusBox');
 
-      if (state.dataSourceMode === 'live') {
+      if (state.dataSourceMode === 'api') {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+        caption.textContent = `API LIVE • ${state.stations.length} impianti in zona`;
+        modalTitle.textContent = 'API LIVE PREZZI CARBURANTE ATTIVA';
+        modalDesc.textContent = `Dati recuperati in tempo reale da prezzi-carburante.onrender.com (${state.lastSyncText}). Distributori caricati nell'area: ${state.stations.length}.`;
+        modalBox.className = 'p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-950';
+      } else if (state.dataSourceMode === 'live') {
         dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
         caption.textContent = `LIVE MIMIT CSV (${state.stations.length.toLocaleString('it-IT')} impianti)`;
         modalTitle.textContent = 'LIVE MIMIT CSV ATTIVO';
@@ -1434,9 +1706,9 @@
         modalBox.className = 'p-3.5 rounded-2xl border border-sky-200 bg-sky-50 text-sky-950';
       } else {
         dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
-        caption.textContent = `DATI DEMO MIMIT • Clicca MIMIT per CSV Live`;
+        caption.textContent = `DATI DEMO MIMIT • Clicca MIMIT per API Live`;
         modalTitle.textContent = 'DATI DEMO REALISTICI MIMIT ATTIVI';
-        modalDesc.textContent = 'Stai visualizzando il dataset nazionale integrato con schema ufficiale MIMIT. Premi "Scarica Dati Live MIMIT" o carica i file CSV ufficiali.';
+        modalDesc.textContent = 'Stai visualizzando il dataset integrato di riserva. Premi "Ricarica API Live Zona" o carica i file CSV ufficiali MIMIT.';
         modalBox.className = 'p-3.5 rounded-2xl border border-amber-200 bg-amber-50 text-amber-950';
       }
     }
@@ -1486,8 +1758,44 @@
           if (state.selectedFuel === 'GPL' || state.selectedFuel === 'Metano') {
             showToast(`${state.selectedFuel}: visualizzazione tariffe rifornimento Servito`);
           }
+          if (state.dataSourceMode === 'api' || state.dataSourceMode === 'demo') {
+            fetchFromRenderApi({ force: true, silent: true });
+          } else {
+            refreshMapAndList();
+          }
+        });
+      });
+
+      // Toggle Self / Servito
+      document.querySelectorAll('.mode-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.mode-tab').forEach(b => {
+            b.className = 'mode-tab h-10 px-3 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-100 transition';
+          });
+          btn.className = 'mode-tab h-10 px-3 rounded-xl text-xs sm:text-sm font-extrabold bg-slate-900 text-white transition';
+          state.isSelf = btn.getAttribute('data-self') === '1';
           refreshMapAndList();
         });
+      });
+
+      // Scorciatoie Città
+      document.querySelectorAll('.city-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          const lat = parseFloat(chip.getAttribute('data-lat'));
+          const lng = parseFloat(chip.getAttribute('data-lng'));
+          const zoom = parseInt(chip.getAttribute('data-zoom'), 10);
+          state.selectedStationId = null;
+          map.setView([lat, lng], zoom, { animate: true });
+          setMobileSheetExpanded(false);
+          fetchFromRenderApi({ force: true, silent: true });
+        });
+      });
+
+      // Pulsante "Cerca in questa zona" quando l'utente trascina la mappa
+      document.getElementById('btnSearchThisArea').addEventListener('click', () => {
+        state.selectedStationId = null;
+        fetchFromRenderApi({ force: true, silent: false });
+      });
       });
 
       // Toggle Self / Servito
@@ -1565,15 +1873,15 @@
         modal.classList.add('hidden');
         modal.classList.remove('flex');
       });
-      modal.addEventListener('click', (e) => {
-        if (e.target === modal) {
-          modal.classList.add('hidden');
-          modal.classList.remove('flex');
+      document.getElementById('btnFetchApiLive').addEventListener('click', () => fetchFromRenderApi({ force: true, silent: false }));
+      document.getElementById('btnFetchMimitLive').addEventListener('click', () => syncLiveMimitData(false));
+      document.getElementById('btnRefreshMimitDesktop').addEventListener('click', () => {
+        if (state.dataSourceMode === 'live' || state.dataSourceMode === 'manual') {
+          syncLiveMimitData(false);
+        } else {
+          fetchFromRenderApi({ force: true, silent: false });
         }
       });
-
-      document.getElementById('btnFetchMimitLive').addEventListener('click', () => syncLiveMimitData(false));
-      document.getElementById('btnRefreshMimitDesktop').addEventListener('click', () => syncLiveMimitData(false));
       document.getElementById('btnLoadFallbackDemo').addEventListener('click', () => {
         loadIntegratedMimitDataset();
         showToast('Caricato dataset nazionale MIMIT integrato');
@@ -1741,7 +2049,18 @@
         clearTimeout(moveTimeout);
         moveTimeout = setTimeout(() => {
           refreshMapAndList();
-        }, 120);
+          // Mostra il pulsante "Cerca in questa zona" se usiamo l'API Live e l'utente si è spostato
+          if ((state.dataSourceMode === 'api' || state.dataSourceMode === 'demo') && !state.isFetchingApi) {
+            const center = map.getCenter();
+            const dist = computeRadiusKmFromMap();
+            const fuelMap = { 'Benzina': 'benzina', 'Gasolio': 'gasolio', 'GPL': 'gpl', 'Metano': 'metano' };
+            const currentKey = `${center.lat.toFixed(3)}_${center.lng.toFixed(3)}_${dist}_${fuelMap[state.selectedFuel]}`;
+            const wrapper = document.getElementById('searchAreaWrapper');
+            if (wrapper && currentKey !== state.lastApiQueryKey) {
+              wrapper.classList.remove('hidden');
+            }
+          }
+        }, 140);
       });
 
       // Chiude scheda dettaglio se si tocca lo sfondo vuoto della mappa
@@ -1754,10 +2073,33 @@
 
       initEventListeners();
 
-      // Carica immediatamente il dataset integrato MIMIT per reattività istantanea
-      // e tenta in background la sincronizzazione LIVE con i server MIMIT
+      // Carica subito i dati di base per reattività istantanea e interroga l'API Live
+      // (se l'utente concede il GPS all'avvio, centra e scarica direttamente attorno alla sua posizione)
       loadIntegratedMimitDataset();
-      syncLiveMimitData(true);
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const { latitude, longitude } = pos.coords;
+            state.userLocation = { lat: latitude, lng: longitude };
+            userLocationMarker = L.circleMarker([latitude, longitude], {
+              radius: 9,
+              fillColor: '#2563eb',
+              color: '#ffffff',
+              weight: 3,
+              opacity: 1,
+              fillOpacity: 1
+            }).addTo(map).bindPopup('La tua posizione attuale');
+            map.setView([latitude, longitude], 14, { animate: false });
+            fetchFromRenderApi({ force: true, silent: true });
+          },
+          () => {
+            fetchFromRenderApi({ force: true, silent: true });
+          },
+          { enableHighAccuracy: true, timeout: 6000, maximumAge: 300000 }
+        );
+      } else {
+        fetchFromRenderApi({ force: true, silent: true });
+      }
     };
   </script>
 </body>
