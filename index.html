@@ -479,6 +479,9 @@
             <span id="modalStatusIcon">⚡</span>
             <span id="modalStatusTitle">Stato connessione MIMIT</span>
           </div>
+          <p id="modalStatusDesc" class="text-xs mt-1 leading-relaxed">Inizializzazione collegamento con i dati ufficiali MIMIT...</p>
+        </div>
+
         <!-- Sincronizzazione Diretta con API Live Render & Proxy CORS MIMIT -->
         <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
           <div class="font-extrabold text-slate-900">1. API Live Prezzi Carburante & Open Data MIMIT</div>
@@ -536,6 +539,9 @@
   <script>
     /**
      * ============================================================================
+     * CONFIGURAZIONE ENDPOINT API LIVE & OPEN DATA MIMIT
+     * ============================================================================
+     */
     // Endpoint API Live Render + Open Data MIMIT
     const RENDER_API_URL = 'https://prezzi-carburante.onrender.com/api/distributori';
 
@@ -1795,31 +1801,6 @@
       document.getElementById('btnSearchThisArea').addEventListener('click', () => {
         state.selectedStationId = null;
         fetchFromRenderApi({ force: true, silent: false });
-      });
-      });
-
-      // Toggle Self / Servito
-      document.querySelectorAll('.mode-tab').forEach(btn => {
-        btn.addEventListener('click', () => {
-          document.querySelectorAll('.mode-tab').forEach(b => {
-            b.className = 'mode-tab h-10 px-3 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-100 transition';
-          });
-          btn.className = 'mode-tab h-10 px-3 rounded-xl text-xs sm:text-sm font-extrabold bg-slate-900 text-white transition';
-          state.isSelf = btn.getAttribute('data-self') === '1';
-          refreshMapAndList();
-        });
-      });
-
-      // Scorciatoie Città
-      document.querySelectorAll('.city-chip').forEach(chip => {
-        chip.addEventListener('click', () => {
-          const lat = parseFloat(chip.getAttribute('data-lat'));
-          const lng = parseFloat(chip.getAttribute('data-lng'));
-          const zoom = parseInt(chip.getAttribute('data-zoom'), 10);
-          state.selectedStationId = null;
-          map.setView([lat, lng], zoom, { animate: true });
-          setMobileSheetExpanded(false);
-        });
       });
 
       // Ricerca Nominatim
